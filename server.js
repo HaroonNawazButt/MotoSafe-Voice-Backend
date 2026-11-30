@@ -55,6 +55,26 @@ const MAX_JSON = 20 * 1024;
 const MAX_AUDIO = 5 * 1024 * 1024;
 const TIMEOUT_MS = 25000;
 
+// ── languages: English, Urdu (Urdu script), Urdu in Hindi script, Roman Urdu ──
+// Urdu answers are written in Urdu script when Google speech (GOOGLE_TTS_KEY) can say them,
+// otherwise in Roman Urdu. Override with URDU_REPLY=script | roman.
+function urduReplyStyle() {
+  const v = (process.env.URDU_REPLY || "auto").toLowerCase();
+  if (v === "script" || v === "roman") return v;
+  const tts = (process.env.TTS_PROVIDER || "auto").toLowerCase();
+  return process.env.GOOGLE_TTS_KEY && tts !== "groq" && tts !== "off" ? "script" : "roman";
+}
+function languageRules() {
+  const urdu = urduReplyStyle() === "script"
+    ? "reply in Urdu written in Urdu script (اردو). Never use Hindi/Devanagari script."
+    : "reply in Roman Urdu (Urdu written in English letters, e.g. \"Aap ke phone ki battery 78 percent hai\"). Never use Urdu or Hindi script.";
+  return [
+    "- The rider may speak English, Urdu in Urdu script, Urdu written in Hindi (Devanagari) script, or Roman Urdu (Urdu in English letters, e.g. \"meri battery kitni hai\").",
+    "- If the rider spoke English, reply in English. If the rider spoke Urdu in any of these forms, " + urdu,
+    "- Keep place names, brand names and units easy to say out loud.",
+  ];
+}
+
 // ── the assistant's personality ─────────────────────────────────────
 function systemPrompt(tz, liveLines = []) {
   let now;
@@ -70,7 +90,7 @@ function systemPrompt(tz, liveLines = []) {
     "- Answer in one or two short sentences (under 40 words) unless the rider explicitly asks for more.",
     "- Plain spoken text only: no markdown, bullet points, emojis, links or special symbols.",
     "- Say numbers and units the way a person would say them out loud.",
-    "- Reply in the language the rider used.",
+    ...languageRules(),
     "- Never encourage speeding or any unsafe riding.",
     "- You cannot yet control navigation, calls or messages. If asked, say so briefly instead of guessing.",
     "- LIVE DATA below is measured right now. Use it for battery, weather and location questions and never contradict it. If something is not listed there, say you don't have it.",
@@ -216,7 +236,7 @@ async function locationLine(loc) {
 }
 
 // Whisper sometimes "hears" these on silence/noise. Treat them as nothing said.
-const WHISPER_GHOSTS = /^(thank you\.?|thanks\.?|thanks for watching\.?|you\.?|bye\.?|\.+|)$/i;
+const WHISPER_GHOSTS = /^(thank you\.?|thanks\.?|thanks for watching\.?|you\.?|bye\.?|\.+|shukriya\.?|شکریہ[۔.]?|بہت شکریہ[۔.]?|धन्यवाद[।.]?|)$/iu;
 
 // ── helpers ─────────────────────────────────────────────────────────
 function send(res, code, obj) {
@@ -319,13 +339,14 @@ async function callLLM(messages, model = MODEL) {
   });
 }
 
-async function transcribe(file, lang) {
+async function transcribe(file, lang, prompt) {
   const fd = new FormData();
   fd.append("file", new Blob([file.data], { type: file.type || "audio/m4a" }), file.filename || "speech.m4a");
   fd.append("model", STT_MODEL);
   fd.append("response_format", "json");
   fd.append("temperature", "0");
   if (/^[a-z]{2}$/.test(lang || "")) fd.append("language", lang);
+  if (prompt) fd.append("prompt", String(prompt).slice(0, 400));
   return withTimeout(async (signal) => {
     const r = await fetch(`${STT_BASE}/audio/transcriptions`, {
       method: "POST", headers: { authorization: `Bearer ${STT_KEY}` }, body: fd, signal,
@@ -359,7 +380,10 @@ async function answer(message, historyIn, tz, ctxIn) {
     try {
       const found = await callLLM(
         [
-          { role: "system", content: "Answer the question using current information from the web. Reply in one or two short plain sentences (under 40 words), no markdown, no links. If you are not sure, say so briefly." },
+          { role: "system", content: "Answer the question using current information from the web. Reply in one or two short plain sentences (under 40 words), no markdown, no links. If you are not sure, say so briefly. " +
+            (/[\u0600-\u06FF\u0900-\u097F]/.test(message) || /\b(hai|kya|kitna|kitni|kaun|mera|meri|batao)\b/i.test(message)
+              ? (urduReplyStyle() === "script" ? "The rider speaks Urdu: reply in Urdu script." : "The rider speaks Urdu: reply in Roman Urdu (English letters).")
+              : "Reply in English.") },
           { role: "user", content: `${query}\n(Rider's original words: ${message})` },
         ],
         SEARCH_MODEL
@@ -382,7 +406,7 @@ function parseCtx(v) {
 // ── routes ──────────────────────────────────────────────────────────
 // ── helmet + app bridge (helmet.js) ─────────────────────────────────
 const helmetMod = require("./helmet");
-const helmetRoutes = helmetMod({ answer, transcribe, send, readBody, authorized, KEY, STT_KEY, GHOSTS: WHISPER_GHOSTS });
+const helmetRoutes = helmetMod({ answer, transcribe, send, readBody, authorized, KEY, STT_KEY, GHOSTS: WHISPER_GHOSTS, callLLM });
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
