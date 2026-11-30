@@ -116,7 +116,7 @@ function cleanContext(c) {
   }
   if (c.loc && typeof c.loc === "object") {
     const lat = num(c.loc.lat, -90, 90), lon = num(c.loc.lon, -180, 180);
-    if (lat !== null && lon !== null) out.loc = { lat: Math.round(lat * 100) / 100, lon: Math.round(lon * 100) / 100 };
+    if (lat !== null && lon !== null) out.loc = { lat: Math.round(lat * 1000) / 1000, lon: Math.round(lon * 1000) / 1000 };
   }
   return out;
 }
@@ -191,7 +191,28 @@ async function liveLines(ctx, message) {
     else lines.push(ctx.helmet.battery !== null ? `Helmet battery: ${ctx.helmet.battery} percent (connected).` : "Helmet is connected but its battery level is unknown.");
   } else lines.push("Helmet: no data available.");
   if (WEATHER_WORDS.test(message)) lines.push(...(await weatherLines(message, ctx.loc)));
+  if (WHERE_WORDS.test(message)) lines.push(await locationLine(ctx.loc));
   return lines;
+}
+
+// "where am I" → place name from the phone's GPS (OpenStreetMap Nominatim, free, no key)
+const WHERE_WORDS = /\b(where am i|where are we|my location|current location|which (area|road|street|city)|kahan (hoon|hun|hain)|kidhar)\b|میں کہاں/i;
+async function locationLine(loc) {
+  if (!loc) return "Location: the phone has not shared its location.";
+  try {
+    const j = await withTimeout(async (signal) => {
+      const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=17&lat=${loc.lat}&lon=${loc.lon}`,
+        { signal, headers: { "user-agent": "MotoSafe-Voice/1.0 (student project)", "accept-language": "en" } });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return r.json();
+    });
+    const a = j.address || {};
+    const parts = [a.road, a.neighbourhood || a.suburb || a.quarter, a.city || a.town || a.village, a.state].filter(Boolean);
+    return `Location: near ${parts.slice(0, 3).join(", ") || j.display_name || "unknown place"} (from the phone's GPS).`;
+  } catch (e) {
+    console.log("[location] failed:", e.message);
+    return `Location: latitude ${loc.lat}, longitude ${loc.lon} (place name lookup failed).`;
+  }
 }
 
 // Whisper sometimes "hears" these on silence/noise. Treat them as nothing said.
@@ -203,7 +224,7 @@ function send(res, code, obj) {
   res.writeHead(code, {
     "content-type": isHtml ? "text/html; charset=utf-8" : "application/json; charset=utf-8",
     "access-control-allow-origin": "*",
-    "access-control-allow-headers": "content-type, x-access-code",
+    "access-control-allow-headers": "content-type, x-access-code, x-device-id, x-helmet-battery",
     "access-control-allow-methods": "GET, POST, OPTIONS",
     "cache-control": "no-store",
   });
@@ -359,9 +380,13 @@ function parseCtx(v) {
 }
 
 // ── routes ──────────────────────────────────────────────────────────
+// ── helmet + app bridge (helmet.js) ─────────────────────────────────
+const helmetMod = require("./helmet");
+const helmetRoutes = helmetMod({ answer, transcribe, send, readBody, authorized, KEY, STT_KEY, GHOSTS: WHISPER_GHOSTS });
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
-  console.log(new Date().toLocaleTimeString(), req.method, url.pathname);
+  if (url.pathname !== "/api/helmet/events") console.log(new Date().toLocaleTimeString(), req.method, url.pathname);
   try {
     if (req.method === "OPTIONS") return send(res, 204, "");
 
@@ -374,10 +399,12 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, {
         ok: true, model: MODEL, base: BASE, hasKey: !!KEY,
         stt: { model: STT_MODEL, hasKey: !!STT_KEY }, needsCode: !!ACCESS_CODE,
+        helmet: { voice: "/api/helmet/voice", tts: process.env.TTS_PROVIDER || "groq", ttsModel: process.env.TTS_MODEL || "canopylabs/orpheus-v1-english" },
       });
     }
 
     if (!authorized(req)) return send(res, 401, { error: "Wrong or missing access code." });
+    if (await helmetRoutes(req, res, url)) return;
 
     if (req.method === "GET" && url.pathname === "/api/models") {
       const r = await fetch(`${BASE}/models`, { headers: { authorization: `Bearer ${KEY}` } });
@@ -392,6 +419,7 @@ const server = http.createServer(async (req, res) => {
       const message = String(body.message || "").trim().slice(0, 800);
       if (!message) return send(res, 400, { error: "Empty message." });
       const t0 = Date.now();
+      if (body.deviceId) helmetMod.rememberContext(body.deviceId, parseCtx(body.context));
       const reply = await answer(message, body.history, body.tz, parseCtx(body.context));
       console.log(`[chat ] ${Date.now() - t0} ms  "${message}" -> "${reply}"`);
       return send(res, 200, { reply, ms: Date.now() - t0, model: MODEL });
@@ -405,6 +433,7 @@ const server = http.createServer(async (req, res) => {
       const audio = files.audio;
       if (!audio || audio.data.length < 800) return send(res, 200, { transcript: "", reply: "", ms: 0 });
 
+      if (fields.deviceId) helmetMod.rememberContext(fields.deviceId, parseCtx(fields.context));
       const t0 = Date.now();
       const transcript = await transcribe(audio, fields.lang);
       const sttMs = Date.now() - t0;
@@ -423,6 +452,7 @@ const server = http.createServer(async (req, res) => {
     send(res, 404, { error: "Not found." });
   } catch (e) {
     console.error("[error]", e.message);
+    if (res.headersSent) { try { res.end(); } catch (_) {} return; }
     send(res, e.status || 500, { error: e.message || "Server error." });
   }
 });
