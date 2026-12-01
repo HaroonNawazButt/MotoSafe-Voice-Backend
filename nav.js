@@ -264,7 +264,7 @@ module.exports = function install({ send, readBody, authorized, callLLM, helmet 
     try {
       const r = await route({ lat: fix.lat, lon: fix.lon }, s.place);
       if (sessions.get(s.id) !== s || !r.points || r.points.length < 2) return;
-      s.route = r;
+      s.route = r; s.routeVer = (s.routeVer || 1) + 1;
       s.engine = new NavEngine(r, { destination: s.place.name, lang: s.lang });
       s.engine.started = true;                                   // no second "Starting navigation"
       const out = s.engine.update(fix);
@@ -287,7 +287,7 @@ module.exports = function install({ send, readBody, authorized, callLLM, helmet 
     try { r = await route(origin, place); } catch (e) { console.log("[nav] route:", e.message); }
     if (!r || !r.points || r.points.length < 2) { say(id, PHRASES.noRoute(lang), true); return { ok: false, error: "no-route" }; }
     const s = { id, query, place, lang, route: r, engine: new NavEngine(r, { destination: place.name, lang }), startedAt: Date.now(),
-      lastFixAt: 0, simUntil: 0, lastReroute: 0, rerouting: false };
+      lastFixAt: 0, simUntil: 0, lastReroute: 0, rerouting: false, routeVer: 1, pos: { lat: origin.lat, lon: origin.lon } };
     sessions.set(id, s);
     const fix = { lat: origin.lat, lon: origin.lon, accuracy: 10, speed: 0 };
     runEvents(s, s.engine.update(fix).events, fix);                // "Starting navigation to … In 300 m, turn right…"
@@ -301,7 +301,7 @@ module.exports = function install({ send, readBody, authorized, callLLM, helmet 
     const st = s.engine.last || {};
     return { active: true, destination: s.place.name, lang: s.lang, nextText: st.nextText || s.engine.nextText(),
       kind: st.next ? st.next.kind : "", distToTurnM: st.distToTurnM ?? null, remainingM: st.remainingM ?? s.route.distanceM,
-      remainingS: st.remainingS ?? s.route.durationS, arrival: st.remainingS != null ? clock(Date.now() + st.remainingS * 1000) : "",
+      remainingS: st.remainingS ?? s.route.durationS, routeVer: s.routeVer || 1, pos: s.pos || null, arrival: st.remainingS != null ? clock(Date.now() + st.remainingS * 1000) : "",
       lastFixAgeS: s.lastFixAt ? Math.round((Date.now() - s.lastFixAt) / 1000) : null, simulating: s.simUntil > Date.now(),
       ...(withRoute ? { route: { points: s.route.points, distanceM: s.route.distanceM, durationS: s.route.durationS, source: s.route.source } } : {}) };
   }
@@ -338,6 +338,7 @@ module.exports = function install({ send, readBody, authorized, callLLM, helmet 
         if (sim) s.simUntil = Date.now() + SIM_LOCK_MS;
         s.lastFixAt = Date.now();
         const fix = { lat, lon, accuracy: num(b.accuracy, 0, 10000) ?? 15, speed: num(b.speed, 0, 100) ?? 0 };
+        s.pos = { lat, lon, speed: fix.speed, at: Date.now() };
         runEvents(s, s.engine.update(fix).events, fix);
         send(res, 200, stateOf(id)); return true;
       }
