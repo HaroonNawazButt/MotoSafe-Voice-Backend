@@ -92,7 +92,7 @@ function systemPrompt(tz, liveLines = []) {
     "- Say numbers and units the way a person would say them out loud.",
     ...languageRules(),
     "- Never encourage speeding or any unsafe riding.",
-    "- You cannot yet control navigation, calls or messages. If asked, say so briefly instead of guessing.",
+    "- Navigation, calls and SOS are started by the app when the rider says e.g. \"navigate to LUMS\", \"LUMS le chalo\", \"call my emergency contact\". If the rider asks how to do that, tell them those phrases. Never claim you started navigation yourself.",
     "- LIVE DATA below is measured right now. Use it for battery, weather and location questions and never contradict it. If something is not listed there, say you don't have it.",
   ];
   if (SEARCH_ON) {
@@ -133,6 +133,11 @@ function cleanContext(c) {
       battery: num(c.helmet.battery, 0, 100) === null ? null : Math.round(c.helmet.battery),
       connected: c.helmet.connected === true,
     };
+  }
+  if (c.nav && typeof c.nav === "object" && typeof c.nav.destination === "string") {
+    const str = (v, n) => (typeof v === "string" ? v.replace(/[\r\n]+/g, " ").slice(0, n) : "");
+    out.nav = { destination: str(c.nav.destination, 80), next: str(c.nav.next, 160),
+      remainingKm: num(c.nav.remainingKm, 0, 5000), etaMin: num(c.nav.etaMin, 0, 10000), arrival: str(c.nav.arrival, 20) };
   }
   if (c.loc && typeof c.loc === "object") {
     const lat = num(c.loc.lat, -90, 90), lon = num(c.loc.lon, -180, 180);
@@ -210,6 +215,12 @@ async function liveLines(ctx, message) {
     if (!ctx.helmet.connected) lines.push("Helmet: not connected right now" + (ctx.helmet.battery !== null ? `, last known battery ${ctx.helmet.battery} percent.` : "; battery unknown."));
     else lines.push(ctx.helmet.battery !== null ? `Helmet battery: ${ctx.helmet.battery} percent (connected).` : "Helmet is connected but its battery level is unknown.");
   } else lines.push("Helmet: no data available.");
+  if (ctx.nav) {
+    const n = ctx.nav;
+    lines.push(`Navigation: the rider is navigating to ${n.destination}` +
+      (n.remainingKm !== null ? `, ${n.remainingKm} km left` : "") + (n.etaMin !== null ? `, about ${Math.round(n.etaMin)} minutes left` : "") +
+      (n.arrival ? `, arriving around ${n.arrival}` : "") + "." + (n.next ? ` Next direction: ${n.next}` : ""));
+  } else lines.push("Navigation: not navigating right now. The rider can say 'navigate to' and a place, or 'X le chalo'.");
   if (WEATHER_WORDS.test(message)) lines.push(...(await weatherLines(message, ctx.loc)));
   if (WHERE_WORDS.test(message)) lines.push(await locationLine(ctx.loc));
   return lines;
@@ -404,9 +415,16 @@ function parseCtx(v) {
 }
 
 // ── routes ──────────────────────────────────────────────────────────
+// add the navigation running on this server to the app's own questions ("how far is it?")
+function withNav(deviceId, ctx) {
+  const nv = deviceId ? helmetMod.navInfoFor(String(deviceId)) : null;
+  return nv ? { ...(ctx && typeof ctx === "object" ? ctx : {}), nav: nv } : ctx;
+}
+
 // ── helmet + app bridge (helmet.js) ─────────────────────────────────
 const helmetMod = require("./helmet");
 const helmetRoutes = helmetMod({ answer, transcribe, send, readBody, authorized, KEY, STT_KEY, GHOSTS: WHISPER_GHOSTS, callLLM });
+const navRoutes = require("./nav")({ send, readBody, authorized, callLLM, helmet: helmetMod });
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
@@ -418,6 +436,10 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, fs.readFileSync(path.join(__dirname, "index.html"), "utf8"));
     }
     if (url.pathname === "/favicon.ico") return send(res, 204, "");
+    // web helmet simulator (testing without the real helmet)
+    if (req.method === "GET" && (url.pathname === "/helmet-sim" || url.pathname === "/helmet-sim.html")) {
+      return send(res, 200, fs.readFileSync(path.join(__dirname, "helmet-sim.html"), "utf8"));
+    }
 
     if (req.method === "GET" && url.pathname === "/api/health") {
       return send(res, 200, {
@@ -429,6 +451,7 @@ const server = http.createServer(async (req, res) => {
 
     if (!authorized(req)) return send(res, 401, { error: "Wrong or missing access code." });
     if (await helmetRoutes(req, res, url)) return;
+    if (await navRoutes(req, res, url)) return;
 
     if (req.method === "GET" && url.pathname === "/api/models") {
       const r = await fetch(`${BASE}/models`, { headers: { authorization: `Bearer ${KEY}` } });
@@ -444,7 +467,9 @@ const server = http.createServer(async (req, res) => {
       if (!message) return send(res, 400, { error: "Empty message." });
       const t0 = Date.now();
       if (body.deviceId) helmetMod.rememberContext(body.deviceId, parseCtx(body.context));
-      const reply = await answer(message, body.history, body.tz, parseCtx(body.context));
+      const cmd = body.deviceId ? await helmetMod.appCommand(String(body.deviceId), message) : null;
+      if (cmd) return send(res, 200, { reply: cmd.reply, action: cmd.action, ms: 0, model: MODEL });
+      const reply = await answer(message, body.history, body.tz, withNav(body.deviceId, parseCtx(body.context)));
       console.log(`[chat ] ${Date.now() - t0} ms  "${message}" -> "${reply}"`);
       return send(res, 200, { reply, ms: Date.now() - t0, model: MODEL });
     }
@@ -467,7 +492,9 @@ const server = http.createServer(async (req, res) => {
       }
       let history = [];
       try { history = JSON.parse(fields.history || "[]"); } catch (_) {}
-      const reply = await answer(transcript.slice(0, 800), history, fields.tz, parseCtx(fields.context));
+      const cmd = fields.deviceId ? await helmetMod.appCommand(String(fields.deviceId), transcript.slice(0, 800)) : null;
+      if (cmd) return send(res, 200, { transcript, reply: cmd.reply, action: cmd.action, ms: Date.now() - t0, stt_ms: sttMs, model: MODEL });
+      const reply = await answer(transcript.slice(0, 800), history, fields.tz, withNav(fields.deviceId, parseCtx(fields.context)));
       const total = Date.now() - t0;
       console.log(`[voice] stt ${sttMs} ms + llm ${total - sttMs} ms  "${transcript}" -> "${reply}"`);
       return send(res, 200, { transcript, reply, ms: total, stt_ms: sttMs, model: MODEL });

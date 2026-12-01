@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MotoSafe Helmet Simulator</title>
+<style>
+  :root { --bg:#f3f6fb; --card:#fff; --ink:#111827; --muted:#6b7280; --line:#e5e7eb; --blue:#2563eb; --green:#16a34a; --red:#dc2626; --amber:#d97706; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:#0f172a; color:#fff; padding:14px 16px; }
+  header h1 { margin:0; font-size:18px; } header p { margin:2px 0 0; color:#cbd5e1; font-size:12px; }
+  main { max-width:980px; margin:0 auto; padding:14px; display:grid; gap:14px; grid-template-columns:1fr 1fr; }
+  @media (max-width:820px) { main { grid-template-columns:1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; }
+  .card h2 { margin:0 0 10px; font-size:15px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:6px 0; }
+  label { font-size:12px; color:var(--muted); }
+  input, select { border:1px solid #d1d5db; border-radius:8px; padding:7px 9px; font:inherit; min-width:0; }
+  input.grow { flex:1; }
+  button { border:0; border-radius:10px; padding:9px 13px; font:inherit; font-weight:700; background:var(--blue); color:#fff; cursor:pointer; }
+  button.ghost { background:#eef2ff; color:var(--blue); } button.red { background:var(--red); } button.green { background:var(--green); }
+  button:disabled { opacity:.45; cursor:default; }
+  #talk { width:150px; height:150px; border-radius:50%; font-size:16px; display:block; margin:8px auto; box-shadow:0 6px 18px rgba(37,99,235,.35); }
+  #talk.listening { background:var(--red); animation:pulse 1s infinite; } #talk.thinking { background:#475569; } #talk.speaking { background:var(--green); }
+  @keyframes pulse { 50% { transform:scale(1.04); } }
+  .state { text-align:center; font-weight:800; } .muted { color:var(--muted); font-size:12px; }
+  .pill { display:inline-block; padding:2px 8px; border-radius:20px; font-size:11px; font-weight:700; background:#e5e7eb; }
+  .pill.ok { background:#dcfce7; color:#166534; } .pill.bad { background:#fee2e2; color:#991b1b; } .pill.wait { background:#fef3c7; color:#92400e; }
+  #log { height:260px; overflow:auto; background:#0b1020; color:#d1d5db; border-radius:10px; padding:8px; font:12px/1.4 ui-monospace,Consolas,monospace; }
+  #log .nav { color:#86efac; } #log .ai { color:#93c5fd; } #log .err { color:#fca5a5; } #log .sys { color:#9ca3af; }
+  .navbox { background:#166534; color:#fff; border-radius:12px; padding:12px; min-height:64px; }
+  .navbox .next { font-weight:800; font-size:15px; } .navbox .sub { color:#bbf7d0; font-size:12px; margin-top:3px; }
+  canvas { width:100%; height:220px; background:#f8fafc; border:1px solid var(--line); border-radius:10px; }
+  .full { grid-column:1/-1; }
+  .meter { height:8px; background:#e5e7eb; border-radius:4px; overflow:hidden; } .meter div { height:100%; width:0; background:var(--green); }
+</style>
+</head>
+<body>
+<header>
+  <h1>MotoSafe Helmet Simulator</h1>
+  <p>Acts exactly like the helmet: talk button → server → spoken answer, and it fetches navigation directions from the server. Use it while the real helmet is away.</p>
+</header>
+<main>
+  <section class="card">
+    <h2>Connection</h2>
+    <div class="row"><label style="width:90px">Server</label><input id="server" class="grow"></div>
+    <div class="row"><label style="width:90px">Access code</label><input id="code" class="grow" type="password"></div>
+    <div class="row"><label style="width:90px">Device ID</label><input id="device" class="grow"></div>
+    <div class="row"><button id="save" class="ghost">Save</button><button id="power">Turn helmet ON</button></div>
+    <div class="row">Helmet: <span id="pw" class="pill">off</span> Direction feed: <span id="poll" class="pill">off</span> Server: <span id="health" class="pill">?</span></div>
+    <p class="muted">"Turn helmet ON" starts the direction feed (what the new firmware task does): it asks the server every 3 s for anything to say.</p>
+  </section>
+
+  <section class="card">
+    <h2>Helmet</h2>
+    <button id="talk" disabled>Talk</button>
+    <div id="hstate" class="state">Turn the helmet on first</div>
+    <div class="row" style="margin-top:8px"><label>Mic</label><div class="meter" style="flex:1"><div id="mic"></div></div></div>
+    <div class="row"><input id="typed" class="grow" placeholder='Or type what the rider says, e.g. "go to LUMS"'><button id="send" class="ghost">Say it</button></div>
+    <div class="row"><label>Volume</label><input id="vol" type="range" min="0" max="100" value="80" style="flex:1"></div>
+    <p class="muted">Press Talk, speak, then wait (it stops after a pause) or press again. Press during an answer to stop it.</p>
+  </section>
+
+  <section class="card">
+    <h2>Navigation (from the server)</h2>
+    <div class="navbox"><div id="navnext" class="next">Not navigating</div><div id="navsub" class="sub">Say "go to LUMS" or "LUMS le chalo".</div></div>
+    <canvas id="map" width="900" height="440" style="margin-top:10px"></canvas>
+    <p class="muted">Blue = route, green dot = simulated rider, orange dot = last GPS the server received.</p>
+  </section>
+
+  <section class="card">
+    <h2>Drive simulator (replaces the phone GPS)</h2>
+    <div class="row"><label>Speed</label>
+      <select id="speed"><option value="20">20 km/h</option><option value="30">30 km/h</option><option value="40" selected>40 km/h</option><option value="60">60 km/h</option><option value="150">150 km/h (fast test)</option></select>
+      <button id="drive" class="green" disabled>Start drive</button><button id="off" class="ghost" disabled>Go off the route</button><button id="stopnav" class="red" disabled>Stop navigation</button>
+    </div>
+    <p class="muted">While the simulator drives, the server ignores the phone's real GPS (for 10 s after each simulated fix).</p>
+    <h2 style="margin-top:14px">Phone stand-in</h2>
+    <div class="row"><input type="checkbox" id="phone"><label for="phone" style="color:var(--ink)">Act as the phone app (only if the MotoSafe app is NOT running)</label></div>
+    <div class="row"><label>Start at</label><input id="slat" size="9"><input id="slon" size="9"><button id="here" class="ghost">Use my location</button></div>
+    <p class="muted">When ticked, this page sends a start location to the server and starts the navigation when the rider asks (that is the app's job).</p>
+  </section>
+
+  <section class="card full">
+    <h2>Log</h2>
+    <div id="log"></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const store = { get(k, d) { try { return localStorage.getItem("msim." + k) ?? d; } catch (_) { return d; } }, set(k, v) { try { localStorage.setItem("msim." + k, v); } catch (_) {} } };
+$("server").value = store.get("server", location.origin.startsWith("http") ? location.origin : "https://motosafe-voice-backend.onrender.com");
+$("code").value = store.get("code", ""); $("device").value = store.get("device", "helmet01");
+$("slat").value = store.get("slat", "31.5104"); $("slon").value = store.get("slon", "74.3445");
+const cfg = () => ({ server: $("server").value.trim().replace(/\/+$/, ""), code: $("code").value.trim(), device: $("device").value.trim() || "helmet01" });
+const H = (extra = {}) => ({ "x-access-code": cfg().code, "x-device-id": cfg().device, ...extra });
+function log(msg, cls = "sys") { const d = document.createElement("div"); d.className = cls; d.textContent = new Date().toLocaleTimeString() + "  " + msg; $("log").prepend(d); }
+function pill(id, text, kind) { const e = $(id); e.textContent = text; e.className = "pill " + (kind || ""); }
+$("save").onclick = () => { store.set("server", $("server").value); store.set("code", $("code").value); store.set("device", $("device").value); log("settings saved"); checkHealth(); };
+
+// ── audio out: the helmet speaker (16 kHz 16-bit mono PCM, played in order) ──
+let ac = null, gain = null, playEnd = 0, playing = [];
+function audio() { if (!ac) { ac = new AudioContext(); gain = ac.createGain(); gain.connect(ac.destination); } gain.gain.value = $("vol").value / 100; return ac; }
+$("vol").oninput = () => { if (gain) gain.gain.value = $("vol").value / 100; };
+function stopSpeaker() { playing.forEach((s) => { try { s.stop(); } catch (_) {} }); playing = []; playEnd = 0; }
+function playPcm(buf, { urgent = false } = {}) {
+  const a = audio(); if (urgent) stopSpeaker();
+  const n = Math.floor(buf.byteLength / 2); if (!n) return 0;
+  const pcm = new Int16Array(buf.slice(0, n * 2)), b = a.createBuffer(1, n, 16000), ch = b.getChannelData(0);
+  for (let i = 0; i < n; i++) ch[i] = pcm[i] / 32768;
+  const src = a.createBufferSource(); src.buffer = b; src.connect(gain);
+  const at = Math.max(a.currentTime + 0.05, playEnd); src.start(at); playEnd = at + b.duration;
+  playing.push(src); src.onended = () => { playing = playing.filter((x) => x !== src); };
+  return b.duration;
+}
+function tone(freq, ms, vol = 0.3, when = 0) {
+  const a = audio(), o = a.createOscillator(), g = a.createGain();
+  o.frequency.value = freq; g.gain.value = vol; o.connect(g); g.connect(gain);
+  const t = Math.max(a.currentTime, playEnd) + when; o.start(t); o.stop(t + ms / 1000);
+}
+const beep = () => tone(1200, 80, 0.4);
+const buzz = (n) => { for (let i = 0; i < n; i++) tone(180, 90, 0.5, i * 0.17); };
+const speaking = () => ac && playEnd > ac.currentTime;
+
+// ── helmet power + direction feed (same as the firmware's new speechPollTask) ──
+let on = false, busy = false, pollOk = null;
+$("power").onclick = async () => {
+  audio(); on = !on;
+  $("power").textContent = on ? "Turn helmet OFF" : "Turn helmet ON"; pill("pw", on ? "on" : "off", on ? "ok" : "");
+  $("talk").disabled = !on; setState(on ? "idle" : "off");
+  if (on) { tone(523, 120, .3); tone(659, 120, .3, .13); tone(784, 200, .3, .26); pollLoop(); }
+  else pill("poll", "off");
+};
+async function pollLoop() {
+  while (on) {
+    if (busy) { await sleep(200); continue; }                    // paused while the rider talks (like the firmware)
+    try {
+      const r = await fetch(cfg().server + "/api/helmet/next?wait=3", { headers: H(), cache: "no-store" });
+      if (r.status === 200) {
+        const text = decodeURIComponent(r.headers.get("x-text") || ""), urgent = r.headers.get("x-urgent") === "1";
+        const buf = await r.arrayBuffer();
+        if (!busy) { const s = playPcm(buf, { urgent }); log(`🧭 direction (${s.toFixed(1)} s): ${text}`, "nav"); }
+      } else if (r.status !== 204) throw new Error(r.status === 401 ? "wrong access code" : "HTTP " + r.status);
+      if (pollOk !== true) { pollOk = true; pill("poll", "listening", "ok"); }
+    } catch (e) {
+      if (pollOk !== false) log("direction feed error: " + e.message, "err");
+      pollOk = false; pill("poll", "error", "bad"); await sleep(3000);
+    }
+  }
+}
+
+// ── talk button: record → POST /api/helmet/voice → play (same as the firmware) ──
+let rec = null;
+function setState(s) {
+  const t = { off: "Turn the helmet on first", idle: "Ready — press Talk", listening: "Listening… speak now", hearing: "Hearing you… (press to finish)", thinking: "Thinking… (server)", speaking: "Speaking" }[s] || s;
+  $("hstate").textContent = t; $("talk").className = s === "hearing" ? "listening" : s;
+  $("talk").textContent = s === "listening" || s === "hearing" ? "Done" : s === "thinking" ? "…" : "Talk";
+}
+$("talk").onclick = async () => {
+  audio();
+  if (rec) { rec.finish(); return; }
+  if (speaking() && !busy) { stopSpeaker(); setState("idle"); return; }     // press during an answer → stop it
+  if (busy) return;
+  busy = true; stopSpeaker(); beep(); await sleep(250);
+  try { rec = await record(); } catch (e) { log("microphone: " + e.message, "err"); busy = false; rec = null; buzz(3); setState("idle"); return; }
+  setState("listening");
+  const pcm = await rec.done; rec = null;
+  if (!pcm) { log("nothing heard", "sys"); buzz(2); busy = false; setState("idle"); return; }
+  await ask(pcm);
+};
+async function record() {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  const a = audio(), src = a.createMediaStreamSource(stream), proc = a.createScriptProcessor(4096, 1, 1);
+  const ratio = a.sampleRate / 16000, chunks = []; let floor = 0.01, spoke = false, lastVoice = 0, t0 = performance.now(), stop;
+  const done = new Promise((ok) => (stop = ok));
+  const finish = () => { if (!proc.onaudioprocess) return; proc.onaudioprocess = null; proc.disconnect(); src.disconnect(); stream.getTracks().forEach((t) => t.stop());
+    const n = chunks.reduce((s, c) => s + c.length, 0), out = new Int16Array(n); let o = 0; chunks.forEach((c) => { out.set(c, o); o += c.length; });
+    $("mic").style.width = "0"; stop(spoke && n > 16000 * 0.4 ? out.buffer : null); };
+  proc.onaudioprocess = (e) => {
+    const x = e.inputBuffer.getChannelData(0), n = Math.floor(x.length / ratio), y = new Int16Array(n); let sq = 0;
+    for (let i = 0; i < n; i++) { let s = 0, k = 0; for (let j = Math.floor(i * ratio); j < Math.floor((i + 1) * ratio); j++) { s += x[j]; k++; } const v = Math.max(-1, Math.min(1, s / k)); y[i] = v * 32767; sq += v * v; }
+    chunks.push(y); const rms = Math.sqrt(sq / n), now = performance.now();
+    $("mic").style.width = Math.min(100, rms * 600) + "%";
+    if (!spoke) { floor = 0.95 * floor + 0.05 * rms; if (rms > Math.max(0.02, floor * 3) && now - t0 > 300) { spoke = true; lastVoice = now; setState("hearing"); } }
+    else if (rms > Math.max(0.012, floor * 2)) lastVoice = now;
+    if ((spoke && now - lastVoice > 1200) || now - t0 > 15000 || (!spoke && now - t0 > 6000)) finish();
+  };
+  src.connect(proc); proc.connect(a.destination);
+  return { done, finish };
+}
+async function ask(pcm) {
+  setState("thinking"); const t0 = performance.now();
+  const tick = setInterval(() => tone(880, 40, 0.1), 1500);
+  try {
+    const r = await fetch(cfg().server + "/api/helmet/voice", { method: "POST", headers: H({ "content-type": "application/octet-stream" }), body: pcm });
+    clearInterval(tick);
+    if (!r.ok) throw new Error(r.status === 401 ? "wrong access code" : "HTTP " + r.status);
+    const heard = decodeURIComponent(r.headers.get("x-transcript") || ""), reply = decodeURIComponent(r.headers.get("x-reply") || "");
+    const buf = await r.arrayBuffer();
+    log(`🎙 heard: "${heard}"  (${Math.round(performance.now() - t0)} ms)`, "ai"); log(`🔊 reply: ${reply}`, "ai");
+    if (!buf.byteLength) { log("server sent no speech (check TTS in the server log)", "err"); buzz(2); }
+    else { playPcm(buf, { urgent: true }); setState("speaking"); }
+  } catch (e) { clearInterval(tick); log("assistant error: " + e.message, "err"); buzz(3); }
+  busy = false;
+  setTimeout(() => { if (!busy && !rec) setState("idle"); }, Math.max(0, (playEnd - (ac ? ac.currentTime : 0)) * 1000));
+}
+// typed question = what the rider would say (no microphone needed)
+async function askTyped() {
+  const msg = $("typed").value.trim(); if (!msg || busy) return; audio(); busy = true; beep();
+  setState("thinking"); const t0 = performance.now();
+  try {
+    const r = await fetch(cfg().server + "/api/helmet/ask", { method: "POST", headers: H({ "content-type": "application/json" }), body: JSON.stringify({ deviceId: cfg().device, message: msg }) });
+    if (!r.ok) throw new Error(r.status === 401 ? "wrong access code" : "HTTP " + r.status);
+    const reply = decodeURIComponent(r.headers.get("x-reply") || ""), buf = await r.arrayBuffer();
+    log(`⌨ said: "${msg}"  (${Math.round(performance.now() - t0)} ms)`, "ai"); log(`🔊 reply: ${reply}`, "ai");
+    if (buf.byteLength) { playPcm(buf, { urgent: true }); setState("speaking"); } else { log("server sent no speech", "err"); buzz(2); }
+    $("typed").value = "";
+  } catch (e) { log("assistant error: " + e.message, "err"); buzz(3); }
+  busy = false;
+  setTimeout(() => { if (!busy && !rec) setState(on ? "idle" : "off"); }, Math.max(0, (playEnd - (ac ? ac.currentTime : 0)) * 1000));
+}
+$("send").onclick = askTyped; $("typed").onkeydown = (e) => { if (e.key === "Enter") askTyped(); };
+
+// ── navigation view + drive simulator ──
+let nav = { active: false }, route = null, simIdx = 0, simPos = null, driving = false, offLeft = 0, lastServerFix = null, tick = 0;
+function nearestIdx(points, p) { let best = 0, bd = Infinity; points.forEach(([y, x], i) => { const d = (y - p.lat) ** 2 + (x - p.lon) ** 2; if (d < bd) { bd = d; best = i; } }); return best; }
+async function navState() {
+  try {
+    const want = !route || tick++ % 3 === 0;                     // re-read the route now and then (reroutes)
+    const r = await fetch(`${cfg().server}/api/nav/state?deviceId=${encodeURIComponent(cfg().device)}&route=${want ? 1 : 0}`, { headers: H(), cache: "no-store" });
+    const s = await r.json();
+    if (s.active && s.route && (!route || s.route.distanceM !== route.distanceM || s.route.points.length !== route.points.length)) {
+      const first = !route; route = s.route;
+      if (first || !simPos) { simIdx = 0; simPos = { lat: route.points[0][0], lon: route.points[0][1] }; log(`navigation started: ${s.destination} (${(route.distanceM / 1000).toFixed(1)} km, ${route.source})`, "nav"); }
+      else { simIdx = nearestIdx(route.points, simPos); log(`new route from the server (${(route.distanceM / 1000).toFixed(1)} km)`, "nav"); }
+    }
+    if (!s.active && nav.active) { log("navigation ended", "nav"); route = null; driving = false; $("drive").textContent = "Start drive"; }
+    nav = s;
+  } catch (_) {}
+  $("navnext").textContent = nav.active ? (nav.nextText || "…") : "Not navigating";
+  $("navsub").textContent = nav.active ? `${nav.destination}  ·  ${(nav.remainingM / 1000).toFixed(1)} km  ·  ${Math.max(1, Math.round(nav.remainingS / 60))} min  ·  arrive ${nav.arrival || "?"}${nav.lastFixAgeS != null ? `  ·  last GPS ${nav.lastFixAgeS}s ago` : ""}${nav.simulating ? "  ·  SIMULATED" : ""}`
+                                     : 'Say "go to LUMS" or "LUMS le chalo".';
+  ["drive", "off", "stopnav"].forEach((id) => ($(id).disabled = !nav.active));
+  draw();
+}
+setInterval(navState, 1000);
+
+function along(points, idx, metres) {            // move `metres` forward from point index idx (fractional)
+  let i = Math.floor(idx), f = idx - i;
+  while (i < points.length - 1) {
+    const a = points[i], b = points[i + 1];
+    const seg = Math.hypot((b[0] - a[0]) * 111195, (b[1] - a[1]) * 111195 * Math.cos(a[0] * Math.PI / 180));
+    const left = seg * (1 - f);
+    if (metres < left || seg === 0) { f += seg ? metres / seg : 1; return { idx: i + f, lat: a[0] + (b[0] - a[0]) * f, lon: a[1] + (b[1] - a[1]) * f }; }
+    metres -= left; i++; f = 0;
+  }
+  const z = points[points.length - 1]; return { idx: points.length - 1, lat: z[0], lon: z[1] };
+}
+$("drive").onclick = () => { driving = !driving; $("drive").textContent = driving ? "Pause drive" : "Start drive"; if (driving) log(`driving at ${$("speed").value} km/h`, "sys"); };
+$("off").onclick = () => { offLeft = 5; log("going off the route for 5 s", "sys"); };
+$("stopnav").onclick = async () => { await fetch(cfg().server + "/api/nav/stop", { method: "POST", headers: H({ "content-type": "application/json" }), body: JSON.stringify({ deviceId: cfg().device }) }); };
+setInterval(async () => {
+  if (!driving || !route || !nav.active) return;
+  const v = $("speed").value / 3.6;
+  const p = along(route.points, simIdx, v); simIdx = p.idx; simPos = { lat: p.lat, lon: p.lon };
+  let lat = p.lat, lon = p.lon;
+  if (offLeft > 0) { offLeft--; lat += 0.0008; lon += 0.0008; }       // ~110 m away from the road
+  lastServerFix = { lat, lon };
+  try { await fetch(cfg().server + "/api/nav/fix", { method: "POST", headers: H({ "content-type": "application/json" }),
+    body: JSON.stringify({ deviceId: cfg().device, lat, lon, accuracy: 6, speed: v, source: "sim" }) }); } catch (_) {}
+  if (simIdx >= route.points.length - 1) { driving = false; $("drive").textContent = "Start drive"; }
+}, 1000);
+
+function draw() {
+  const c = $("map"), g = c.getContext("2d"); g.clearRect(0, 0, c.width, c.height);
+  if (!route) { g.fillStyle = "#94a3b8"; g.font = "28px system-ui"; g.fillText("No route yet", 30, 60); return; }
+  const P = route.points; let a = 90, b = -90, l = 180, r = -180;
+  P.forEach(([y, x]) => { a = Math.min(a, y); b = Math.max(b, y); l = Math.min(l, x); r = Math.max(r, x); });
+  const k = Math.cos(a * Math.PI / 180), W = c.width - 40, Hh = c.height - 40, sc = Math.min(W / ((r - l) * k || 1e-6), Hh / ((b - a) || 1e-6));
+  const X = (x) => 20 + (x - l) * k * sc, Y = (y) => c.height - 20 - (y - a) * sc;
+  g.strokeStyle = "#2563eb"; g.lineWidth = 5; g.beginPath(); P.forEach(([y, x], i) => (i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y)))); g.stroke();
+  const dot = (p, col) => { if (!p) return; g.fillStyle = col; g.beginPath(); g.arc(X(p.lon), Y(p.lat), 9, 0, 7); g.fill(); };
+  dot({ lat: P[P.length - 1][0], lon: P[P.length - 1][1] }, "#dc2626"); dot(lastServerFix, "#f59e0b"); dot(simPos, "#16a34a");
+}
+
+// ── phone stand-in (only when the real app is not running) ──
+let phoneOn = false, phoneAfter = -1;
+$("phone").onchange = () => { phoneOn = $("phone").checked; if (phoneOn) { log("acting as the phone app", "sys"); phoneLoop(); } };
+$("here").onclick = () => navigator.geolocation.getCurrentPosition((p) => { $("slat").value = p.coords.latitude.toFixed(5); $("slon").value = p.coords.longitude.toFixed(5); store.set("slat", $("slat").value); store.set("slon", $("slon").value); }, (e) => log("location: " + e.message, "err"));
+const phonePos = () => simPos && nav.active ? simPos : { lat: +$("slat").value, lon: +$("slon").value };
+setInterval(() => { if (!phoneOn) return; const p = phonePos();
+  fetch(cfg().server + "/api/context", { method: "POST", headers: H({ "content-type": "application/json" }), body: JSON.stringify({ deviceId: cfg().device, context: { loc: { lat: p.lat, lon: p.lon }, phone: { battery: 77, pluggedIn: false } } }) }).catch(() => {}); }, 10000);
+async function phoneLoop() {
+  const p = phonePos(); store.set("slat", $("slat").value); store.set("slon", $("slon").value);
+  fetch(cfg().server + "/api/context", { method: "POST", headers: H({ "content-type": "application/json" }), body: JSON.stringify({ deviceId: cfg().device, context: { loc: { lat: p.lat, lon: p.lon }, phone: { battery: 77, pluggedIn: false } } }) }).catch(() => {});
+  while (phoneOn) {
+    try {
+      const r = await fetch(`${cfg().server}/api/helmet/events?deviceId=${encodeURIComponent(cfg().device)}&after=${phoneAfter}`, { headers: H(), cache: "no-store" });
+      const j = await r.json(); const first = phoneAfter < 0; phoneAfter = j.last || 0;
+      if (first) continue;
+      for (const ev of j.events || []) {
+        if (ev.kind === "action" && ev.action === "navigate") {
+          const o = phonePos(); log(`phone: starting navigation to "${ev.query}" from ${o.lat.toFixed(4)}, ${o.lon.toFixed(4)}`, "sys");
+          route = null;
+          const s = await (await fetch(cfg().server + "/api/nav/start", { method: "POST", headers: H({ "content-type": "application/json" }),
+            body: JSON.stringify({ deviceId: cfg().device, query: ev.query, voiceLang: ev.voiceLang, origin: o }) })).json();
+          if (!s.ok) log("phone: navigation not started: " + (s.error || ""), "err");
+        }
+        if (ev.kind === "say") { log("phone speaks (helmet not listening): " + ev.text, "sys"); try { speechSynthesis.speak(new SpeechSynthesisUtterance(ev.text)); } catch (_) {} }
+      }
+    } catch (e) { await sleep(3000); }
+  }
+}
+
+async function checkHealth() {
+  try { const j = await (await fetch(cfg().server + "/api/health")).json(); pill("health", j.helmet ? "ok" : "old server", j.helmet ? "ok" : "wait"); }
+  catch (_) { pill("health", "unreachable", "bad"); }
+}
+function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+checkHealth(); draw();
+</script>
+</body>
+</html>

@@ -34,7 +34,8 @@ const WHISPER_PROMPT = "MotoSafe helmet assistant. English اور اردو۔ Nav
 const devices = new Map();
 function dev(id) {
   id = String(id || "helmet01").slice(0, 40).replace(/[^\w.-]/g, "") || "helmet01";
-  if (!devices.has(id)) devices.set(id, { id, ctx: null, ctxAt: 0, helmetAt: 0, helmetBattery: null, appAt: 0, events: [], nextId: 1, waiters: [], history: [] });
+  if (!devices.has(id)) devices.set(id, { id, ctx: null, ctxAt: 0, helmetAt: 0, helmetBattery: null, appAt: 0, events: [], nextId: 1, waiters: [], history: [],
+    speech: [], speechWaiters: [], speechId: 1, helmetPollAt: 0 });
   return devices.get(id);
 }
 function pushEvent(d, ev) {
@@ -45,6 +46,12 @@ function pushEvent(d, ev) {
   w.forEach((fn) => fn());
   return e;
 }
+const HELMET_POLL_ONLINE_MS = 12000;          // the helmet asked for speech within this time → it is listening
+const SPEECH_MAX_AGE_MS = 20000;              // a prompt older than this is out of date → dropped
+function helmetListening(d) { return Date.now() - d.helmetPollAt < HELMET_POLL_ONLINE_MS; }
+function navInfo(id) { try { return require("./nav").sessionInfo(id); } catch (_) { return null; } }
+function navEnd(id, reason, opts) { try { return require("./nav").endSession(id, reason, opts); } catch (_) { return false; } }
+
 function rememberContext(deviceId, ctx) {
   if (!deviceId || !ctx || typeof ctx !== "object") return;
   const d = dev(deviceId);
@@ -96,6 +103,10 @@ function appIntent(text) {
   if (/^(stop|end|cancel|close)\s+(the\s+)?(navigation|route|directions)$/i.test(t) ||
       /^(navigation|rasta|raasta|route)\s+(band|khatam|cancel|stop)\s*(karo|kar\s+do|kardo)?$/i.test(t) ||
       /^(نیویگیشن|راستہ)\s+(بند|ختم)\s*(کرو|کر\s+دو)?$/u.test(t) || /^(नेविगेशन|रास्ता)\s+बंद\s*(करो)?$/u.test(t)) return { action: "stop_navigation" };
+  // repeat the next direction
+  if (/^(repeat|say (that|it) again|what('?s| is) (my )?next (turn|direction)|where do i turn( next)?|next (turn|direction))$/i.test(t) ||
+      /^(agla|agli)\s+(mor|turn|direction)(\s+(kya|kahan)\s+hai)?$|^(dobara|phir\s+se)\s+(batao|bolo)$/i.test(t) ||
+      /^(اگلا\s+موڑ|دوبارہ\s+بتاؤ|پھر\s+سے\s+بتاؤ)/u.test(t)) return { action: "repeat_direction" };
   // call emergency contact
   if (/^(please\s+)?(call|phone|ring)\s+(my\s+)?(emergency contact|emergency|guardian|parents?|mom|mother|dad|father)\b/i.test(t) ||
       /\b(emergency\s+contact|ammi|ami|abbu|abu|walid|walida|ghar\s+wal[eo]n?)\s+(ko\s+)?(call|phone|fon)\s*(karo|kar\s+do|kardo|krdo|milao|lagao)\b/i.test(t) ||
@@ -113,6 +124,9 @@ function appIntent(text) {
   return null;
 }
 
+// which language the app should use for turn-by-turn prompts
+function voiceLangFor(lang) { return lang === "en" ? "en" : (URDU_REPLY() === "script" ? "ur" : "roman"); }
+
 // spoken confirmation in the rider's language
 function intentReply(it, appOnline, lang) {
   const ur = lang !== "en", script = ur && URDU_REPLY() === "script";
@@ -127,8 +141,9 @@ function intentReply(it, appOnline, lang) {
     offline:  ["Your phone app is not connected, so I can't do that right now. Open the MotoSafe app and try again.",
                "Aap ki phone app connect nahi hai, is liye main abhi yeh nahi kar sakti. MotoSafe app kholein aur dobara koshish karein.",
                "آپ کی فون ایپ کنیکٹ نہیں ہے، اس لیے میں ابھی یہ نہیں کر سکتی۔ موٹو سیف ایپ کھولیں اور دوبارہ کوشش کریں۔"],
-    navigate: [`Okay, starting directions to ${qEn} on your phone.`, `Theek hai, ${qRoman} ka rasta aap ke phone par shuru kar rahi hoon.`,
-               `ٹھیک ہے، ${qUr} کا راستہ آپ کے فون پر شروع کر رہی ہوں۔`],
+    navigate: [`Okay, finding the route to ${qEn}.`, `Theek hai, ${qRoman} ka rasta dhoond rahi hoon.`,
+               `ٹھیک ہے، ${qUr} کا راستہ ڈھونڈ رہی ہوں۔`],
+    repeat:   ["Okay.", "Theek hai.", "ٹھیک ہے۔"],
     stop:     ["Okay, stopping navigation.", "Theek hai, navigation band kar rahi hoon.", "ٹھیک ہے، نیویگیشن بند کر رہی ہوں۔"],
     call:     ["Okay, calling your emergency contact from your phone.", "Theek hai, aap ke emergency contact ko phone se call kar rahi hoon.",
                "ٹھیک ہے، آپ کے ایمرجنسی کانٹیکٹ کو فون سے کال کر رہی ہوں۔"],
@@ -137,7 +152,7 @@ function intentReply(it, appOnline, lang) {
   };
   const pick = (k) => T[k][script ? 2 : ur ? 1 : 0];
   if (!appOnline) return pick("offline");
-  return pick({ navigate: "navigate", stop_navigation: "stop", call_emergency: "call", sos: "sos" }[it.action] || "stop");
+  return pick({ navigate: "navigate", stop_navigation: "stop", call_emergency: "call", sos: "sos", repeat_direction: "repeat" }[it.action] || "stop");
 }
 
 // ── context lines for the AI (what the phone + helmet know right now) ──
@@ -146,6 +161,8 @@ function contextForAnswer(d, helmetBattery) {
   const c = fresh ? { ...d.ctx } : {};
   c.helmet = { connected: true, battery: helmetBattery !== null && helmetBattery !== undefined ? helmetBattery : d.helmetBattery };
   if (c.helmet.battery === null || c.helmet.battery === undefined) delete c.helmet.battery;
+  const nv = navInfo(d.id);
+  if (nv) c.nav = nv; else delete c.nav;
   return c;
 }
 
@@ -249,6 +266,7 @@ async function ttsPiece(text, key) {
 }
 
 // ── install into server.js ──
+const handlerRef = {};
 module.exports = function install({ answer, transcribe, send, readBody, authorized, KEY, STT_KEY, GHOSTS, callLLM }) {
 
   async function speakTo(res, text, meta) {
@@ -299,7 +317,22 @@ module.exports = function install({ answer, transcribe, send, readBody, authoriz
         else it.queryLatin = await latinPlace(it.query);
       }
       reply = intentReply(it, appOnline, lang);
-      if (appOnline) { action = it.action; pushEvent(d, { kind: "action", ...it, query: it.queryLatin || it.query, queryOriginal: it.query, transcript, lang }); }
+      // "what's my next turn?" — answer straight from the navigation running on this server
+      const nav = navInfo(d.id);
+      if (it.action === "stop_navigation") navEnd(d.id, "stopped", { silent: true });   // the reply says it
+      if (it.action === "repeat_direction" && nav && nav.next) {
+        pushEvent(d, { kind: "conversation", source: "helmet", transcript, reply: nav.next, action: "", lang });
+        if (fmtJson) return send(res, 200, { transcript, reply: nav.next, action: "", lang });
+        return speakTo(res, nav.next, { transcript, action: "" });
+      }
+      if (it.action === "repeat_direction" && !(nav && nav.destination)) {
+        reply = lang === "en" ? "You are not navigating right now. Say navigate to, and a place." :
+          (URDU_REPLY() === "script" ? "ابھی کوئی نیویگیشن نہیں چل رہی۔ کہیں، فلاں جگہ لے چلو۔" : "Abhi koi navigation nahi chal rahi. Kahein, falan jagah le chalo.");
+        pushEvent(d, { kind: "conversation", source: "helmet", transcript, reply, action: "", lang });
+        if (fmtJson) return send(res, 200, { transcript, reply, action: "", lang });
+        return speakTo(res, reply, { transcript, action: "" });
+      }
+      if (appOnline) { action = it.action; pushEvent(d, { kind: "action", ...it, query: it.queryLatin || it.query, queryOriginal: it.query, transcript, lang, voiceLang: voiceLangFor(lang) }); }
     } else {
       reply = await answer(transcript.slice(0, 800), d.history, process.env.TZ_DEFAULT || "Asia/Karachi", contextForAnswer(d, helmetBattery));
       d.history.push({ role: "user", content: transcript }, { role: "assistant", content: reply });
@@ -308,6 +341,57 @@ module.exports = function install({ answer, transcribe, send, readBody, authoriz
     pushEvent(d, { kind: "conversation", source: "helmet", transcript, reply, action, lang });
     if (fmtJson) return send(res, 200, { transcript, reply, action, lang });
     return speakTo(res, reply, { transcript, action });
+  }
+
+  // A navigation / phone command typed or spoken IN THE APP: same handling as from the helmet.
+  // Returns { reply, action } or null (→ normal AI answer).
+  async function appCommand(deviceId, text) {
+    const it = appIntent(text);
+    if (!it || !deviceId) return null;
+    const d = dev(deviceId); d.appAt = Date.now();
+    const lang = langOf(text);
+    if (it.action === "navigate") {
+      if (it.nearest) { it.placeLatin = await latinPlace(it.place); it.queryLatin = "nearest " + it.placeLatin; }
+      else it.queryLatin = await latinPlace(it.query);
+    }
+    if (it.action === "repeat_direction") {
+      const nav = navInfo(d.id);
+      return { reply: nav && nav.next ? nav.next : (lang === "en" ? "You are not navigating right now." :
+        URDU_REPLY() === "script" ? "ابھی کوئی نیویگیشن نہیں چل رہی۔" : "Abhi koi navigation nahi chal rahi."), action: "" };
+    }
+    if (it.action === "stop_navigation") navEnd(d.id, "stopped", { silent: true });
+    const reply = intentReply(it, true, lang);
+    pushEvent(d, { kind: "action", ...it, query: it.queryLatin || it.query, queryOriginal: it.query, transcript: text, lang, voiceLang: voiceLangFor(lang), source: "app" });
+    return { reply, action: it.action };
+  }
+  handlerRef.appCommand = appCommand;
+
+  // Put a sentence in the helmet's speech queue (turn-by-turn prompts). The helmet collects it with
+  // GET /api/helmet/next. If the helmet is not listening, the app speaks it on the phone instead.
+  async function queueSpeech(deviceId, text, { urgent = false } = {}) {
+    const d = dev(deviceId);
+    text = String(text || "").trim().slice(0, 600);
+    if (!text) return { queued: false };
+    if (!helmetListening(d)) {
+      pushEvent(d, { kind: "say", text, urgent });                     // phone fallback
+      return { queued: false, helmetListening: false };
+    }
+    const pcm = TTS_PROVIDER === "off" ? null : await ttsJson(text);
+    if (!pcm) { pushEvent(d, { kind: "say", text, urgent }); return { queued: false, error: "tts" }; }
+    if (urgent) d.speech = [];                                         // newer and more important → drop what's waiting
+    d.speech.push({ id: d.speechId++, text, pcm, urgent, at: Date.now() });
+    const w = d.speechWaiters; d.speechWaiters = []; w.forEach((fn) => fn());
+    pushEvent(d, { kind: "helmet_said", text });
+    return { queued: true, helmetListening: true };
+  }
+  handlerRef.queueSpeech = queueSpeech;
+
+  // text → speech for the helmet speaker, used by the app for turn-by-turn prompts
+  async function ttsJson(text) {
+    const pieces = splitText(text);
+    const pcms = await Promise.all(pieces.map((p) => ttsPiece(p, KEY).catch((e) => { console.log("[tts] failed:", e.message); return null; })));
+    const ok = pcms.filter(Boolean);
+    return ok.length ? Buffer.concat(ok) : null;
   }
 
   return async function handle(req, res, url) {
@@ -336,10 +420,50 @@ module.exports = function install({ answer, transcribe, send, readBody, authoriz
 
     if (req.method === "GET" && p === "/api/helmet/state") {
       const d = dev(url.searchParams.get("deviceId")), now = Date.now();
-      send(res, 200, { deviceId: d.id, appOnline: now - d.appAt < APP_ONLINE_MS, contextAgeS: d.ctxAt ? Math.round((now - d.ctxAt) / 1000) : null,
+      send(res, 200, { deviceId: d.id, appOnline: now - d.appAt < APP_ONLINE_MS, helmetListening: helmetListening(d), speechQueued: d.speech.length,
+        contextAgeS: d.ctxAt ? Math.round((now - d.ctxAt) / 1000) : null,
         helmetSeenS: d.helmetAt ? Math.round((now - d.helmetAt) / 1000) : null, helmetBattery: d.helmetBattery,
         tts: { provider: TTS_PROVIDER, english: TTS_PROVIDER === "google" ? "google" : "groq " + TTS_MODEL, urdu: GOOGLE_ON() ? "google ur-IN" : "none (answers in Roman Urdu)", urduReply: URDU_REPLY() } });
       return true;
+    }
+
+    // speech for a turn-by-turn prompt: { text } → { rate, pcm: base64 }   (the app sends it to the helmet over WiFi)
+    if (req.method === "POST" && p === "/api/helmet/tts") {
+      const body = JSON.parse((await readBody(req, 8 * 1024)).toString("utf8") || "{}");
+      const text = String(body.text || "").trim().slice(0, 600);
+      if (!text) { send(res, 400, { error: "text is required" }); return true; }
+      const pcm = TTS_PROVIDER === "off" ? null : await ttsJson(text);
+      if (!pcm) { send(res, 502, { error: "Speech could not be made (see server log)" }); return true; }
+      send(res, 200, { rate: SR, pcm: pcm.toString("base64") }); return true;
+    }
+
+    // the HELMET asks "anything to say?" (long-poll). 200 = raw 16 kHz PCM of one sentence, 204 = nothing.
+    if (req.method === "GET" && p === "/api/helmet/next") {
+      const d = dev(req.headers["x-device-id"] || url.searchParams.get("deviceId"));
+      d.helmetPollAt = d.helmetAt = Date.now();
+      const wait = Math.max(0, Math.min(10, Number(url.searchParams.get("wait") || 3))) * 1000;
+      const take = () => {
+        while (d.speech.length && Date.now() - d.speech[0].at > SPEECH_MAX_AGE_MS) d.speech.shift();   // out of date
+        return d.speech.shift();
+      };
+      let item = take();
+      if (!item && wait > 0) {
+        await new Promise((ok) => { const t = setTimeout(ok, wait); d.speechWaiters.push(() => { clearTimeout(t); ok(); }); });
+        item = take();
+      }
+      d.helmetPollAt = Date.now();
+      if (!item) { res.writeHead(204, { "access-control-allow-origin": "*", "cache-control": "no-store" }); res.end(); return true; }
+      res.writeHead(200, { "content-type": "application/octet-stream", "content-length": String(item.pcm.length), "x-sample-rate": String(SR),
+        "x-text": encodeURIComponent(item.text).slice(0, 1500), "x-urgent": item.urgent ? "1" : "0",
+        "access-control-allow-origin": "*", "access-control-expose-headers": "x-text, x-urgent, x-sample-rate", "cache-control": "no-store" });
+      res.end(item.pcm);
+      return true;
+    }
+
+    // say something in the helmet: { deviceId, text, urgent }
+    if (req.method === "POST" && p === "/api/helmet/say") {
+      const body = JSON.parse((await readBody(req, 8 * 1024)).toString("utf8") || "{}");
+      send(res, 200, await queueSpeech(body.deviceId, body.text, { urgent: !!body.urgent })); return true;
     }
 
     // typed question (testing from a browser / curl)
@@ -386,3 +510,10 @@ module.exports.langOf = langOf;
 module.exports.intentReply = intentReply;
 module.exports.ttsRoute = ttsRoute;
 module.exports.URDU_REPLY = URDU_REPLY;
+module.exports.appCommand = (deviceId, text) => (handlerRef.appCommand ? handlerRef.appCommand(deviceId, text) : null);
+module.exports.voiceLangFor = voiceLangFor;
+module.exports.queueSpeech = (deviceId, text, opts) => (handlerRef.queueSpeech ? handlerRef.queueSpeech(deviceId, text, opts) : Promise.resolve({ queued: false }));
+module.exports.pushEventTo = (deviceId, ev) => pushEvent(dev(deviceId), ev);
+module.exports.deviceContext = (deviceId) => { const d = dev(deviceId); return d.ctx && Date.now() - d.ctxAt < CONTEXT_FRESH_MS ? d.ctx : null; };
+module.exports.helmetListening = (deviceId) => helmetListening(dev(deviceId));
+module.exports.navInfoFor = navInfo;
