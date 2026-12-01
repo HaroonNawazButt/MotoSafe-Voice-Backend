@@ -102,6 +102,36 @@ function rank(list, c) {
     .sort((a, b) => a.distanceKm - b.distanceKm);
 }
 
+// ── built-in Lahore places ────────────────────────────────────────
+// Used first when the rider says one of these names, so the demo works even if the free map services
+// refuse the server (Nominatim/Photon often rate-limit shared cloud servers like Render). Coordinates are the
+// main gate / centre; the route snaps to the nearest road. Add more lines in the same shape.
+const LANDMARKS = [
+  { name: "Lahore University of Management Sciences (LUMS)", address: "DHA Phase 5, Lahore", lat: 31.4707, lon: 74.4097, alias: ["lums", "lums university", "lahore university of management sciences", "لمز", "لمس"] },
+  { name: "FAST NUCES Lahore", address: "Faisal Town, Lahore", lat: 31.4815, lon: 74.3030, alias: ["fast", "nuces", "fast nuces", "fast university", "fast lahore", "fast nu", "فاسٹ"] },
+  { name: "UET Lahore", address: "G.T. Road, Lahore", lat: 31.5785, lon: 74.3570, alias: ["uet", "uet lahore", "engineering university", "university of engineering and technology"] },
+  { name: "University of the Punjab (New Campus)", address: "Canal Road, Lahore", lat: 31.4989, lon: 74.2990, alias: ["punjab university", "pu", "pu new campus", "university of the punjab"] },
+  { name: "Mall Road (Charing Cross)", address: "Mall Road, Lahore", lat: 31.5580, lon: 74.3260, alias: ["mall road", "the mall", "charing cross", "مال روڈ"] },
+  { name: "Liberty Market", address: "Gulberg III, Lahore", lat: 31.5101, lon: 74.3441, alias: ["liberty", "liberty market", "لبرٹی"] },
+  { name: "Emporium Mall", address: "Johar Town, Lahore", lat: 31.4672, lon: 74.2660, alias: ["emporium", "emporium mall"] },
+  { name: "Packages Mall", address: "Walton Road, Lahore", lat: 31.4716, lon: 74.3556, alias: ["packages mall", "packages"] },
+  { name: "Gaddafi Stadium", address: "Gulberg, Lahore", lat: 31.5131, lon: 74.3330, alias: ["gaddafi stadium", "qaddafi stadium", "gaddafi"] },
+  { name: "Badshahi Mosque", address: "Walled City, Lahore", lat: 31.5880, lon: 74.3100, alias: ["badshahi mosque", "badshahi masjid", "بادشاہی مسجد"] },
+  { name: "Minar-e-Pakistan", address: "Greater Iqbal Park, Lahore", lat: 31.5925, lon: 74.3095, alias: ["minar e pakistan", "minar-e-pakistan", "iqbal park", "مینار پاکستان"] },
+  { name: "Allama Iqbal International Airport", address: "Lahore", lat: 31.5216, lon: 74.4036, alias: ["airport", "lahore airport", "allama iqbal airport", "ایئرپورٹ"] },
+  { name: "Shaukat Khanum Hospital", address: "Johar Town, Lahore", lat: 31.4520, lon: 74.2786, alias: ["shaukat khanum", "shaukat khanum hospital"] },
+  { name: "Services Hospital", address: "Jail Road, Lahore", lat: 31.5410, lon: 74.3370, alias: ["services hospital"] },
+  { name: "Jinnah Hospital", address: "Allama Shabbir Ahmad Usmani Road, Lahore", lat: 31.4840, lon: 74.2970, alias: ["jinnah hospital"] },
+];
+const normName = (q) => String(q || "").toLowerCase().replace(/[.,!?؟۔'"()]/g, " ")
+  .replace(/^(please\s+)?(go|take me|navigate|drive|ride|directions?)\s+(to\s+)?/, "")
+  .replace(/^(the)\s+/, "").replace(/\s+/g, " ").trim();
+function landmark(q) {
+  const n = normName(q);
+  if (!n) return null;
+  return LANDMARKS.find((l) => l.alias.some((a) => a === n || n === a + " lahore" || n === a + " university")) || null;
+}
+
 module.exports = function install({ send, readBody, authorized, callLLM, helmet }) {
   helmetApi = helmet;
   const expandCache = new Map();
@@ -112,9 +142,9 @@ module.exports = function install({ send, readBody, authorized, callLLM, helmet 
     try {
       const out = await callLLM([
         { role: "system", content: "A rider in Pakistan (usually Lahore) wants directions. Write the full, official English name of the place they mean, the way it appears on maps, plus its city. If it is already a full name or a generic place (petrol pump, hospital), repeat it in English. Reply with the name only." },
-        { role: "user", content: q },
+        { role: "user", content: q + " /no_think" },
       ]);
-      const name = String(out).replace(/<think>[\s\S]*?<\/think>/gi, "").replace(/["\n]/g, " ").trim().slice(0, 100);
+      const name = String(out).replace(/<think>[\s\S]*?(<\/think>|$)/gi, "").replace(/["\n*]/g, " ").replace(/\s+/g, " ").trim().slice(0, 100);
       const v = name && name.toLowerCase() !== k ? name : null;
       expandCache.set(k, v); return v;
     } catch (_) { return null; }
@@ -130,6 +160,8 @@ module.exports = function install({ send, readBody, authorized, callLLM, helmet 
       try { const r = await nominatim(query, c); if (r.length) return { list: r, source: "nominatim" }; } catch (e) { tries.push("nominatim: " + e.message); }
       return { list: [], source: "" };
     };
+    const lm = !nearest && landmark(base);
+    if (lm) return { places: [{ ...lm, alias: undefined, distanceKm: Math.round(distM(c, lm) / 100) / 10 }], source: "built-in" };
     let res = await run(base);
     let ranked = rank(res.list, c);
     // short names / abbreviations often find the wrong place far away → ask the AI for the full name
@@ -140,8 +172,8 @@ module.exports = function install({ send, readBody, authorized, callLLM, helmet 
         if (r2.length && (!ranked.length || r2[0].distanceKm <= ranked[0].distanceKm + 1 || ranked[0].distanceKm > 60)) { ranked = r2; res = res2; }
       }
     }
-    if (!ranked.length && tries.length) console.log("[nav] search failed:", tries.join(" | "));
-    return { places: ranked.slice(0, 5), source: res.source };
+    if (!ranked.length) console.log(`[nav] search "${q}" found nothing:`, tries.join(" | ") || "the map services returned no places");
+    return { places: ranked.slice(0, 5), source: res.source, ...(ranked.length ? {} : { tries }) };
   }
 
   // ── routes ──────────────────────────────────────────────────────
@@ -247,9 +279,9 @@ module.exports = function install({ send, readBody, authorized, callLLM, helmet 
     if (!origin) { const c = helmetApi && helmetApi.deviceContext(id); if (c && c.loc) origin = { lat: c.loc.lat, lon: c.loc.lon }; }
     if (!origin) { say(id, PHRASES.noGps(lang), true); return { ok: false, error: "no-gps" }; }
     endSession(id, "replaced", { silent: true });
-    const { places } = await search(query, origin);
-    const place = places[0];
-    if (!place) { say(id, PHRASES.notFound(query, lang), true); return { ok: false, error: "not-found" }; }
+    const found = await search(query, origin);
+    const place = found.places[0];
+    if (!place) { say(id, PHRASES.notFound(query, lang), true); return { ok: false, error: "not-found", why: found.tries || [] }; }
     if (distM(origin, place) < 60) { say(id, PHRASES.arrived(place.name, lang), true); return { ok: true, already: true, destination: place.name }; }
     let r;
     try { r = await route(origin, place); } catch (e) { console.log("[nav] route:", e.message); }
