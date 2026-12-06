@@ -96,9 +96,37 @@ const NEAREST_PATTERNS = [
   /^(?:sab\s+se\s+)?(?:qareeb(?:i|tareen)?|nazdeek(?:i|tareen)?)\s+(.+?)\s+(?:kahan\s+hai|le\s+chalo|batao|dikhao)$/i,
   /^(?:سب\s+سے\s+)?(?:قریبی|قریب\s+ترین|نزدیکی)\s+(.+?)\s+(?:کہاں\s+ہے|لے\s*چلو|بتاؤ|دکھاؤ)$/u,
 ];
+// ── ride commands ("start ride" / "stop ride") ──
+const RIDE_START = [
+  /^(?:please\s+)?(?:start|begin)\s+(?:the\s+|my\s+|a\s+|new\s+|a\s+new\s+)?(?:ride|trip|riding|journey)(?:\s+now)?$/i,
+  /^(?:ride|safar|trip)\s+(?:shuru|start|chalu)\s*(?:karo|kar\s+do|kardo|krdo|karein)?$/i,
+  /^(?:رائیڈ|سفر)\s+(?:شروع|سٹارٹ)\s*(?:کرو|کر\s+دو|کریں)?$/u,
+  /^(?:राइड|सफ़र|सफर)\s+(?:शुरू|स्टार्ट)\s*(?:करो|कर\s+दो)?$/u,
+];
+const RIDE_START_TO = /^(?:please\s+)?(?:start|begin)\s+(?:the\s+|my\s+|a\s+)?(?:ride|trip|journey)\s+(?:to|towards)\s+(.+)$/i;
+const RIDE_STOP = [
+  /^(?:please\s+)?(?:stop|end|finish|close)\s+(?:the\s+|my\s+|this\s+)?(?:ride|trip|riding|journey)(?:\s+now)?$/i,
+  /^(?:ride|safar|trip)\s+(?:band|khatam|stop|end|khtm)\s*(?:karo|kar\s+do|kardo|krdo|karein)?$/i,
+  /^(?:رائیڈ|سفر)\s+(?:بند|ختم)\s*(?:کرو|کر\s+دو|کریں)?$/u,
+  /^(?:राइड|सफ़र|सफर)\s+(?:बंद|ख़त्म|खत्म)\s*(?:करो|कर\s+दो)?$/u,
+];
+// answers to "Where do you want to go?" that mean: no destination, just record the ride
+const JUST_START = [
+  /^(?:just|only|simply)?\s*(?:start|start\s+it|start\s+the\s+ride|start\s+ride|go|ride|just\s+ride)(?:\s+(?:it|now|please))?$/i,
+  /^(?:no(?:where)?|no\s+where|nowhere|no\s+destination|none|nothing|skip|anywhere|no\s+navigation|without\s+navigation)$/i,
+  /^(?:bas|sirf|seedha)\s+(?:start|shuru|ride|chalo)(?:\s+(?:karo|kar\s+do|kardo|krdo))?$|^(?:kahin\s+nahi|koi\s+jagah\s+nahi|nahi|nahin|bas)$/i,
+  /^(?:بس|صرف|سیدھا)\s+(?:شروع|سٹارٹ|چلو)(?:\s+(?:کرو|کر\s+دو))?$|^(?:کہیں\s+نہیں|نہیں|بس)$/u,
+  /^(?:बस|सिर्फ़|सिर्फ)\s+(?:शुरू|स्टार्ट)(?:\s+(?:करो|कर\s+दो))?$|^(?:कहीं\s+नहीं|नहीं|बस)$/u,
+];
+const RIDE_ASK_MS = Number(process.env.RIDE_ASK_MS) || 25000;         // how long we wait for the answer to "Where do you want to go?"
+
 function appIntent(text) {
   const t = String(text || "").replace(STRIP, "").trim();
   let m;
+  // start / stop ride
+  if ((m = t.match(RIDE_START_TO))) return { action: "navigate", query: m[1].trim() };
+  if (RIDE_START.some((re) => re.test(t))) return { action: "start_ride" };
+  if (RIDE_STOP.some((re) => re.test(t))) return { action: "stop_ride" };
   // stop navigation
   if (/^(stop|end|cancel|close)\s+(the\s+)?(navigation|route|directions)$/i.test(t) ||
       /^(navigation|rasta|raasta|route)\s+(band|khatam|cancel|stop)\s*(karo|kar\s+do|kardo)?$/i.test(t) ||
@@ -149,10 +177,26 @@ function intentReply(it, appOnline, lang) {
                "ٹھیک ہے، آپ کے ایمرجنسی کانٹیکٹ کو فون سے کال کر رہی ہوں۔"],
     sos:      ["Okay, sending your location to your emergency contacts.", "Theek hai, aap ki location emergency contacts ko bhej rahi hoon.",
                "ٹھیک ہے، آپ کی لوکیشن ایمرجنسی کانٹیکٹس کو بھیج رہی ہوں۔"],
+    ride_ask: ["Okay. Where do you want to go? Say a place, or say just start.",
+               "Theek hai. Aap kahan jana chahte hain? Jagah ka naam batayein, ya kahein bas start karo.",
+               "ٹھیک ہے۔ آپ کہاں جانا چاہتے ہیں؟ جگہ کا نام بتائیں، یا کہیں بس شروع کرو۔"],
+    ride_go:  ["Okay, ride started. I'm recording your trip.", "Theek hai, ride shuru ho gayi. Main aap ka safar record kar rahi hoon.",
+               "ٹھیک ہے، رائیڈ شروع ہو گئی۔ میں آپ کا سفر ریکارڈ کر رہی ہوں۔"],
+    ride_stop:["Okay, stopping your ride. It is saved in your history.", "Theek hai, ride band kar rahi hoon. Yeh aap ki history mein save ho gayi hai.",
+               "ٹھیک ہے، رائیڈ بند کر رہی ہوں۔ یہ آپ کی ہسٹری میں محفوظ ہو گئی ہے۔"],
+    ride_auto:["No destination heard, so I started your ride without navigation.", "Koi jagah nahi suni, is liye maine navigation ke baghair ride shuru kar di.",
+               "کوئی جگہ نہیں سنی، اس لیے میں نے نیویگیشن کے بغیر رائیڈ شروع کر دی۔"],
   };
+  if (it.action === "ride_running") {
+    const dst = it.destination || "";
+    return [`Your ride is already running${dst ? `, navigating to ${dst}` : ""}.`,
+      `Aap ki ride pehle se chal rahi hai${dst ? `, ${dst} ki taraf navigation ke saath` : ""}.`,
+      `آپ کی رائیڈ پہلے سے چل رہی ہے${dst ? `، ${dst} کی طرف نیویگیشن کے ساتھ` : ""}۔`][script ? 2 : ur ? 1 : 0];
+  }
   const pick = (k) => T[k][script ? 2 : ur ? 1 : 0];
   if (!appOnline) return pick("offline");
-  return pick({ navigate: "navigate", stop_navigation: "stop", call_emergency: "call", sos: "sos", repeat_direction: "repeat" }[it.action] || "stop");
+  return pick({ navigate: "navigate", stop_navigation: "stop", call_emergency: "call", sos: "sos", repeat_direction: "repeat",
+    ride_ask: "ride_ask", start_ride: "ride_go", stop_ride: "ride_stop", ride_auto: "ride_auto" }[it.action] || "stop");
 }
 
 // ── context lines for the AI (what the phone + helmet know right now) ──
@@ -259,11 +303,25 @@ function ttsRoute(text) {          // which engine speaks this piece
   if (lang !== "en") return GOOGLE_ON() ? { engine: "google", lang } : { engine: "none", lang };
   return { engine: "groq", lang };
 }
+let groqBlockedUntil = 0;           // Groq's daily voice limit was hit → use Google until then
 async function ttsPiece(text, key) {
   const r = ttsRoute(text);
   if (r.engine === "google") return googleTts(text, r.lang);
   if (r.engine === "none") throw new Error("Urdu script needs Google speech: set GOOGLE_TTS_KEY (or URDU_REPLY=roman)");
-  return groqTts(text, key);
+  if (GOOGLE_TTS_KEY && Date.now() < groqBlockedUntil) return googleTts(text, "en");
+  try {
+    return await groqTts(text, key);
+  } catch (e) {
+    // Groq Orpheus free plan: only a few thousand characters a day. Out of quota → speak with Google instead.
+    if (GOOGLE_TTS_KEY && /\b429\b|rate limit/i.test(e.message)) {
+      const m = /try again in (?:(\d+)h)?(?:(\d+)m)?(?:([\d.]+)s)?/i.exec(e.message);
+      const waitMs = m ? ((+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0)) * 1000 : 10 * 60 * 1000;
+      groqBlockedUntil = Date.now() + Math.max(60000, waitMs);
+      console.log(`[tts] Groq voice limit reached, using Google for ${Math.round(Math.max(60000, waitMs) / 60000)} min`);
+      return googleTts(text, "en");
+    }
+    throw e;
+  }
 }
 
 // ── install into server.js ──
@@ -277,8 +335,9 @@ module.exports = function install({ answer, transcribe, send, readBody, authoriz
       "x-transcript": encodeURIComponent(meta.transcript || "").slice(0, 1500),
       "x-reply": encodeURIComponent(text || "").slice(0, 1500),
       "x-action": meta.action || "",
+      "x-listen": meta.listen ? "1" : "0",                  // 1 = this reply is a question: listen for the answer
       "access-control-allow-origin": "*",
-      "access-control-expose-headers": "x-transcript, x-reply, x-action, x-sample-rate",
+      "access-control-expose-headers": "x-transcript, x-reply, x-action, x-sample-rate, x-listen",
       "cache-control": "no-store",
     });
     if (!text || TTS_PROVIDER === "off") return res.end();
@@ -307,8 +366,43 @@ module.exports = function install({ answer, transcribe, send, readBody, authoriz
     } catch (_) { return q; }
   }
 
+  // "start ride" → ask where to; the next sentence (helmet or app) is the answer.
+  // Returns the intent to act on, or null (→ normal AI answer).
+  function rideIntent(d, transcript) {
+    const t = String(transcript || "").replace(STRIP, "").trim();
+    let it = appIntent(t);
+    const waiting = d.pending && d.pending.type === "ride_destination" && Date.now() < d.pending.until;
+    if (waiting) {
+      clearTimeout(d.pending.timer); d.pending = null;
+      if (JUST_START.some((re) => re.test(t))) return { action: "start_ride", confirmed: true };
+      if (it) return it.action === "start_ride" ? { action: "start_ride", confirmed: true } : it;   // another command wins
+      const place = t.replace(/^(?:to|go\s+to|take\s+me\s+to)\s+/i, "").trim();
+      if (place && place.length <= 80 && place.split(/\s+/).length <= 8) return { action: "navigate", query: place, fromRide: true };
+      return null;
+    }
+    if (it && it.action === "start_ride") {
+      const nav = navInfo(d.id);
+      if (nav && nav.destination) return { action: "ride_running", destination: nav.destination };
+      return { action: "ride_ask" };
+    }
+    return it;
+  }
+
+  // ask "Where do you want to go?"; no answer in time → start the ride without navigation
+  function askRideDestination(d, lang) {
+    if (d.pending) clearTimeout(d.pending.timer);
+    const timer = setTimeout(() => {
+      if (!d.pending || d.pending.timer !== timer) return;
+      d.pending = null;
+      pushEvent(d, { kind: "action", action: "start_ride", source: "timeout", lang });
+      queueSpeech(d.id, intentReply({ action: "ride_auto" }, true, lang)).catch(() => {});
+    }, RIDE_ASK_MS);
+    if (timer.unref) timer.unref();
+    d.pending = { type: "ride_destination", until: Date.now() + RIDE_ASK_MS, timer, lang };
+  }
+
   async function handleQuestion(res, d, transcript, helmetBattery, fmtJson) {
-    const it = appIntent(transcript);
+    const it = rideIntent(d, transcript);
     const lang = langOf(transcript);
     let reply, action = "";
     if (it) {
@@ -318,9 +412,16 @@ module.exports = function install({ answer, transcribe, send, readBody, authoriz
         else it.queryLatin = await latinPlace(it.query);
       }
       reply = intentReply(it, appOnline, lang);
+      // "start ride" with no navigation → ask where to (the answer is the rider's next sentence)
+      if ((it.action === "ride_ask" || it.action === "ride_running") && appOnline) {
+        if (it.action === "ride_ask") askRideDestination(d, lang);
+        pushEvent(d, { kind: "conversation", source: "helmet", transcript, reply, action: "", lang });
+        if (fmtJson) return send(res, 200, { transcript, reply, action: "", lang, listen: it.action === "ride_ask" });
+        return speakTo(res, reply, { transcript, action: "", listen: it.action === "ride_ask" });
+      }
       // "what's my next turn?" — answer straight from the navigation running on this server
       const nav = navInfo(d.id);
-      if (it.action === "stop_navigation") navEnd(d.id, "stopped", { silent: true });   // the reply says it
+      if (it.action === "stop_navigation" || it.action === "stop_ride") navEnd(d.id, "stopped", { silent: true });   // the reply says it
       if (it.action === "repeat_direction" && nav && nav.next) {
         pushEvent(d, { kind: "conversation", source: "helmet", transcript, reply: nav.next, action: "", lang });
         if (fmtJson) return send(res, 200, { transcript, reply: nav.next, action: "", lang });
@@ -347,10 +448,16 @@ module.exports = function install({ answer, transcribe, send, readBody, authoriz
   // A navigation / phone command typed or spoken IN THE APP: same handling as from the helmet.
   // Returns { reply, action } or null (→ normal AI answer).
   async function appCommand(deviceId, text) {
-    const it = appIntent(text);
-    if (!it || !deviceId) return null;
-    const d = dev(deviceId); d.appAt = Date.now();
+    if (!deviceId) return null;
+    const d = dev(deviceId);
+    const it = rideIntent(d, text);
+    if (!it) return null;
+    d.appAt = Date.now();
     const lang = langOf(text);
+    if (it.action === "ride_ask" || it.action === "ride_running") {
+      if (it.action === "ride_ask") askRideDestination(d, lang);
+      return { reply: intentReply(it, true, lang), action: "", listen: it.action === "ride_ask" };
+    }
     if (it.action === "navigate") {
       if (it.nearest) { it.placeLatin = await latinPlace(it.place); it.queryLatin = "nearest " + it.placeLatin; }
       else it.queryLatin = await latinPlace(it.query);
@@ -360,7 +467,7 @@ module.exports = function install({ answer, transcribe, send, readBody, authoriz
       return { reply: nav && nav.next ? nav.next : (lang === "en" ? "You are not navigating right now." :
         URDU_REPLY() === "script" ? "ابھی کوئی نیویگیشن نہیں چل رہی۔" : "Abhi koi navigation nahi chal rahi."), action: "" };
     }
-    if (it.action === "stop_navigation") navEnd(d.id, "stopped", { silent: true });
+    if (it.action === "stop_navigation" || it.action === "stop_ride") navEnd(d.id, "stopped", { silent: true });
     const reply = intentReply(it, true, lang);
     pushEvent(d, { kind: "action", ...it, query: it.queryLatin || it.query, queryOriginal: it.query, transcript: text, lang, voiceLang: voiceLangFor(lang), source: "app" });
     return { reply, action: it.action };
