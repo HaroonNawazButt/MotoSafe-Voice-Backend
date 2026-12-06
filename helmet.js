@@ -159,7 +159,8 @@ function intentReply(it, appOnline, lang) {
 function contextForAnswer(d, helmetBattery) {
   const fresh = d.ctx && Date.now() - d.ctxAt < CONTEXT_FRESH_MS;
   const c = fresh ? { ...d.ctx } : {};
-  c.helmet = { connected: true, battery: helmetBattery !== null && helmetBattery !== undefined ? helmetBattery : d.helmetBattery };
+  // the question came from the helmet, so it is on; the battery comes from its header, or else Firebase (server.js)
+  c.helmet = { connected: true, live: true, battery: helmetBattery !== null && helmetBattery !== undefined ? helmetBattery : d.helmetBattery };
   if (c.helmet.battery === null || c.helmet.battery === undefined) delete c.helmet.battery;
   const nv = navInfo(d.id);
   if (nv) c.nav = nv; else delete c.nav;

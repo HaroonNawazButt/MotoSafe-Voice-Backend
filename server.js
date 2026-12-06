@@ -27,6 +27,9 @@ try {
   }
 } catch (_) { /* no .env yet — /api/health will say so */ }
 
+const firebase = require("./firebase");     // helmet live data straight from Firebase
+const { knowledgeFor } = require("./knowledge");   // facts about the MotoSafe project (project-knowledge.md)
+
 const PORT = Number(process.env.PORT) || 3000;
 
 // LLM (answers)
@@ -76,7 +79,7 @@ function languageRules() {
 }
 
 // ── the assistant's personality ─────────────────────────────────────
-function systemPrompt(tz, liveLines = []) {
+function systemPrompt(tz, liveLines = [], projectInfo = []) {
   let now;
   try {
     now = new Intl.DateTimeFormat("en-US", { timeZone: tz, dateStyle: "full", timeStyle: "short" }).format(new Date());
@@ -93,17 +96,19 @@ function systemPrompt(tz, liveLines = []) {
     ...languageRules(),
     "- Never encourage speeding or any unsafe riding.",
     "- Navigation, calls and SOS are started by the app when the rider says e.g. \"navigate to LUMS\", \"LUMS le chalo\", \"call my emergency contact\". If the rider asks how to do that, tell them those phrases. Never claim you started navigation yourself.",
-    "- LIVE DATA below is measured right now. Use it for battery, weather and location questions and never contradict it. If something is not listed there, say you don't have it.",
+    "- LIVE DATA below is measured right now. Use it for battery, weather, location and helmet safety questions and never contradict it. If something is not listed there, say you don't have it.",
+    "- You are part of the MotoSafe final year project. When PROJECT INFO is given below, use it to answer questions about the project, its parts, technology and how its features work; for such explanations you may use up to four sentences (about 70 words). Never invent project details that are not in PROJECT INFO.",
   ];
   if (SEARCH_ON) {
     lines.push(
-      "- If the question needs fresh facts from the internet that LIVE DATA does not contain (news, sports scores, prices, exchange rates, who currently holds a position, recent events), reply with exactly: [[SEARCH]] followed by a short English search query, and nothing else. Never use [[SEARCH]] for anything you can answer without the internet."
+      "- If the question needs fresh facts from the internet that LIVE DATA does not contain (news, sports scores, prices, exchange rates, who currently holds a position, recent events), reply with exactly: [[SEARCH]] followed by a short English search query, and nothing else. Never use [[SEARCH]] for anything you can answer without the internet, and never for questions about MotoSafe itself."
     );
   } else {
     lines.push("- You cannot look things up on the internet. For fresh facts you don't know, say so briefly.");
   }
   lines.push(`The current local date and time is ${now} (timezone ${tz}).`);
   if (liveLines.length) lines.push("LIVE DATA:", ...liveLines.map((l) => "- " + l));
+  if (projectInfo.length) lines.push("PROJECT INFO (about MotoSafe itself):", ...projectInfo.map((l) => "- " + l));
   return lines.join("\n");
 }
 
@@ -132,6 +137,7 @@ function cleanContext(c) {
     out.helmet = {
       battery: num(c.helmet.battery, 0, 100) === null ? null : Math.round(c.helmet.battery),
       connected: c.helmet.connected === true,
+      live: c.helmet.live === true,            // set by the server when the question came from the helmet itself
     };
   }
   if (c.nav && typeof c.nav === "object" && typeof c.nav.destination === "string") {
@@ -207,7 +213,7 @@ async function weatherLines(message, loc) {
   }
 }
 
-async function liveLines(ctx, message) {
+async function liveLines(ctx, message, fb = null) {
   const lines = [];
   if (ctx.phone) lines.push(`Phone battery: ${ctx.phone.battery} percent${ctx.phone.pluggedIn ? ", charging / plugged in" : ", not charging"}.`);
   else lines.push("Phone battery: unknown.");
@@ -215,6 +221,10 @@ async function liveLines(ctx, message) {
     if (!ctx.helmet.connected) lines.push("Helmet: not connected right now" + (ctx.helmet.battery !== null ? `, last known battery ${ctx.helmet.battery} percent.` : "; battery unknown."));
     else lines.push(ctx.helmet.battery !== null ? `Helmet battery: ${ctx.helmet.battery} percent (connected).` : "Helmet is connected but its battery level is unknown.");
   } else lines.push("Helmet: no data available.");
+  if (fb) {
+    lines.push(...firebase.safetyLines(fb));
+    if (fb.fw) lines.push(`Helmet firmware version: ${fb.fw}.`);
+  }
   if (ctx.nav) {
     const n = ctx.nav;
     lines.push(`Navigation: the rider is navigating to ${n.destination}` +
@@ -375,9 +385,16 @@ async function answer(message, historyIn, tz, ctxIn) {
     .slice(-10)
     .map((m) => ({ role: m.role, content: m.content.slice(0, 600) }));
   const ctx = cleanContext(ctxIn);
-  const lines = await liveLines(ctx, message);
+  // helmet battery + safety status straight from Firebase (the helmet writes them there)
+  const fb = await firebase.helmetSnapshot().catch(() => null);
+  if (fb) {
+    const h = ctx.helmet || { battery: null, connected: false, live: false };
+    ctx.helmet = { battery: h.battery ?? fb.battery, connected: h.live || fb.online, live: h.live };
+  }
+  const lines = await liveLines(ctx, message, fb);
+  const project = knowledgeFor(message);
   const raw = await callLLM([
-    { role: "system", content: systemPrompt(String(tz || "UTC"), lines) },
+    { role: "system", content: systemPrompt(String(tz || "UTC"), lines, project) },
     ...history,
     { role: "user", content: message },
   ]);
@@ -446,7 +463,16 @@ const server = http.createServer(async (req, res) => {
         ok: true, model: MODEL, base: BASE, hasKey: !!KEY,
         stt: { model: STT_MODEL, hasKey: !!STT_KEY }, needsCode: !!ACCESS_CODE,
         helmet: { voice: "/api/helmet/voice", tts: process.env.TTS_PROVIDER || "groq", ttsModel: process.env.TTS_MODEL || "canopylabs/orpheus-v1-english" },
+        firebase: firebase.enabled(), knowledgeSections: knowledgeFor("motosafe project overview").length > 0,
       });
+    }
+
+    // what the assistant knows about the helmet right now (Firebase), for checking the setup
+    if (req.method === "GET" && url.pathname === "/api/helmet/firebase") {
+      if (!authorized(req) && !(ACCESS_CODE && url.searchParams.get("code") === ACCESS_CODE)) return send(res, 401, { error: "Wrong or missing access code. Add ?code=YOUR_CODE" });
+      if (!firebase.enabled()) return send(res, 200, { enabled: false, hint: "Set FIREBASE_DB_URL on the server." });
+      const h = await firebase.helmetSnapshot();
+      return send(res, 200, { enabled: true, helmet: h, lines: h ? firebase.safetyLines(h) : [] });
     }
 
     if (!authorized(req)) return send(res, 401, { error: "Wrong or missing access code." });
