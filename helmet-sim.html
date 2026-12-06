@@ -5,645 +5,101 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MotoSafe Helmet Simulator</title>
 <style>
-  :root {
-    --bg: #eef2f7;
-    --card: #ffffff;
-    --surface: #f8fafc;
-    --ink: #0f172a;
-    --muted: #64748b;
-    --line: #e2e8f0;
-    --line-strong: #cbd5e1;
-    --blue: #2563eb;
-    --blue-hover: #1d4ed8;
-    --blue-soft: #eff6ff;
-    --green: #16a34a;
-    --green-soft: #dcfce7;
-    --red: #dc2626;
-    --red-soft: #fee2e2;
-    --amber: #d97706;
-    --amber-soft: #fef3c7;
-    --shadow-sm: 0 1px 2px rgba(15, 23, 42, .05);
-    --shadow-md: 0 4px 14px rgba(15, 23, 42, .06);
-    --radius: 14px;
-  }
+  :root { --bg:#f3f6fb; --card:#fff; --ink:#111827; --muted:#6b7280; --line:#e5e7eb; --blue:#2563eb; --green:#16a34a; --red:#dc2626; --amber:#d97706; }
   * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    font: 13.5px/1.45 "Inter", system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-    background: var(--bg);
-    color: var(--ink);
-    -webkit-font-smoothing: antialiased;
-  }
-
-  /* ── Top Telemetry Header ── */
-  header {
-    background: linear-gradient(135deg, #0b1120 0%, #162036 100%);
-    color: #fff;
-    border-bottom: 1px solid rgba(255, 255, 255, .08);
-    position: sticky;
-    top: 0;
-    z-index: 20;
-  }
-  .header-inner {
-    max-width: 1480px;
-    margin: 0 auto;
-    padding: 10px 18px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 14px;
-    flex-wrap: wrap;
-  }
-  .brand { display: flex; align-items: center; gap: 11px; }
-  .brand-icon {
-    width: 36px;
-    height: 36px;
-    border-radius: 10px;
-    background: linear-gradient(135deg, #2563eb, #3b82f6);
-    display: grid;
-    place-items: center;
-    flex-shrink: 0;
-    box-shadow: 0 4px 12px rgba(37, 99, 235, .38);
-  }
-  .brand-icon svg { width: 20px; height: 20px; stroke: #fff; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-  header h1 { margin: 0; font-size: 16px; font-weight: 700; letter-spacing: -.01em; }
-  header p { margin: 1px 0 0; color: #94a3b8; font-size: 12px; }
-
-  .hdr-controls {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    flex-wrap: wrap;
-  }
-  .status-strip {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    background: rgba(255, 255, 255, .06);
-    border: 1px solid rgba(255, 255, 255, .1);
-    padding: 5px 10px;
-    border-radius: 999px;
-    font-size: 12px;
-    color: #cbd5e1;
-  }
-  .status-item { display: inline-flex; align-items: center; gap: 5px; }
-  #power {
-    background: var(--blue);
-    color: #fff;
-    font-weight: 700;
-    padding: 8px 15px;
-    border-radius: 999px;
-    box-shadow: 0 2px 10px rgba(37, 99, 235, .35);
-  }
-  #power:hover { background: var(--blue-hover); }
-
-  /* ── Main 3-Column Dashboard Grid ── */
-  main {
-    max-width: 1480px;
-    margin: 0 auto;
-    padding: 16px 18px 24px;
-    display: grid;
-    gap: 14px;
-    grid-template-columns: 330px minmax(340px, 1fr) 390px;
-    align-items: start;
-  }
-  .col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-  .col-center { align-self: stretch; }
-  .full { grid-column: 1 / -1; }
-
-  @media (max-width: 1180px) {
-    main { grid-template-columns: 1fr 1fr; }
-    .col-center { grid-column: 1 / -1; order: 2; }
-    .col-left { order: 1; }
-    .col-right { order: 3; }
-    .full { order: 4; }
-  }
-  @media (max-width: 760px) {
-    main { grid-template-columns: 1fr; padding: 12px; }
-    .col-left, .col-center, .col-right, .full { grid-column: auto; order: initial; }
-    .header-inner { padding: 10px 12px; }
-  }
-
-  /* ── Cards & Sections ── */
-  .card {
-    background: var(--card);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    padding: 15px;
-    box-shadow: var(--shadow-sm);
-  }
-  .card-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    margin-bottom: 12px;
-  }
-  .card h2 {
-    margin: 0;
-    font-size: 13.5px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: .04em;
-    color: #334155;
-  }
-  .section-sub {
-    margin: 14px 0 8px;
-    padding-top: 12px;
-    border-top: 1px solid var(--line);
-    font-size: 12.5px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: .04em;
-    color: #475569;
-  }
-
-  /* ── Form Controls & Buttons ── */
-  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 7px 0; }
-  .field-grid { display: grid; grid-template-columns: 82px 1fr; gap: 8px 10px; align-items: center; }
-  label { font-size: 12px; font-weight: 600; color: var(--muted); }
-  input, select {
-    border: 1px solid var(--line-strong);
-    background: #fff;
-    color: var(--ink);
-    border-radius: 8px;
-    padding: 7px 10px;
-    font: inherit;
-    font-size: 13px;
-    min-width: 0;
-    transition: border-color .15s, box-shadow .15s;
-  }
-  input:focus, select:focus {
-    outline: none;
-    border-color: var(--blue);
-    box-shadow: 0 0 0 3px rgba(37, 99, 235, .14);
-  }
-  input.mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12.5px; }
-  input.grow { flex: 1; }
-
-  button {
-    border: 0;
-    border-radius: 9px;
-    padding: 8px 13px;
-    font: inherit;
-    font-size: 13px;
-    font-weight: 600;
-    background: var(--blue);
-    color: #fff;
-    cursor: pointer;
-    transition: background .15s, transform .08s, box-shadow .15s, opacity .15s;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-  }
-  button:hover:not(:disabled) { background: var(--blue-hover); }
-  button:active:not(:disabled) { transform: translateY(1px); }
-  button.ghost { background: var(--blue-soft); color: var(--blue); }
-  button.ghost:hover:not(:disabled) { background: #dbeafe; }
-  button.subtle { background: #f1f5f9; color: #334155; border: 1px solid var(--line); }
-  button.subtle:hover:not(:disabled) { background: #e2e8f0; }
-  button.red { background: var(--red); }
-  button.red:hover:not(:disabled) { background: #b91c1c; }
-  button.green { background: var(--green); }
-  button.green:hover:not(:disabled) { background: #15803d; }
-  button.sm { padding: 5px 10px; font-size: 12px; border-radius: 7px; }
-  button:disabled { opacity: .45; cursor: not-allowed; }
-
-  /* ── Status Pills ── */
-  .pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 2px 9px;
-    border-radius: 999px;
-    font-size: 11px;
-    font-weight: 700;
-    text-transform: lowercase;
-    background: #334155;
-    color: #e2e8f0;
-  }
-  .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .85; }
-  .pill.ok { background: #14532d; color: #86efac; }
-  .pill.bad { background: #7f1d1d; color: #fca5a5; }
-  .pill.wait { background: #78350f; color: #fde68a; }
-
-  /* ── Helmet PTT Cockpit ── */
-  .ptt-stage {
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: 12px;
-    padding: 16px 12px 14px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 10px;
-  }
-  .ptt-ring {
-    padding: 8px;
-    border-radius: 50%;
-    background: #fff;
-    border: 1px solid var(--line);
-    box-shadow: inset 0 1px 3px rgba(15, 23, 42, .06);
-  }
-  #talk {
-    width: 132px;
-    height: 132px;
-    border-radius: 50%;
-    font-size: 16px;
-    font-weight: 700;
-    letter-spacing: .01em;
-    display: grid;
-    place-items: center;
-    margin: 0;
-    background: linear-gradient(145deg, #3b82f6, #1d4ed8);
-    box-shadow: 0 8px 22px rgba(37, 99, 235, .32);
-  }
-  #talk:disabled {
-    background: #cbd5e1;
-    color: #64748b;
-    box-shadow: none;
-  }
-  #talk.listening {
-    background: linear-gradient(145deg, #ef4444, #b91c1c);
-    box-shadow: 0 0 0 0 rgba(220, 38, 38, .45);
-    animation: pulse 1.15s infinite;
-  }
-  #talk.thinking {
-    background: linear-gradient(145deg, #64748b, #475569);
-    box-shadow: 0 6px 16px rgba(71, 85, 105, .28);
-  }
-  #talk.speaking {
-    background: linear-gradient(145deg, #22c55e, #15803d);
-    box-shadow: 0 8px 22px rgba(22, 163, 74, .34);
-  }
-  @keyframes pulse {
-    0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(220, 38, 38, .45); }
-    60% { transform: scale(1.04); box-shadow: 0 0 0 14px rgba(220, 38, 38, 0); }
-    100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(220, 38, 38, 0); }
-  }
-  .state {
-    text-align: center;
-    font-weight: 600;
-    font-size: 13px;
-    color: #1e293b;
-    min-height: 18px;
-  }
-
-  .audio-bars {
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    padding: 9px 11px;
-    margin-top: 10px;
-    display: grid;
-    grid-template-columns: 52px 1fr;
-    gap: 8px 10px;
-    align-items: center;
-  }
-  .meter { height: 8px; background: #e2e8f0; border-radius: 999px; overflow: hidden; }
-  .meter div {
-    height: 100%;
-    width: 0;
-    background: linear-gradient(90deg, #22c55e, #eab308 75%, #ef4444);
-    border-radius: 999px;
-    transition: width 60ms linear;
-  }
-  input[type="range"] { padding: 0; border: 0; accent-color: var(--blue); background: transparent; box-shadow: none; }
-  input[type="range"]:focus { box-shadow: none; }
-
-  .composer {
-    display: flex;
-    gap: 6px;
-    margin-top: 10px;
-  }
-  .composer input { flex: 1; }
-
-  /* ── Collapsible Details / Hints ── */
-  details.hint {
-    margin-top: 10px;
-    border-top: 1px dashed var(--line);
-    padding-top: 8px;
-  }
-  details.hint summary {
-    font-size: 11.5px;
-    font-weight: 600;
-    color: var(--muted);
-    cursor: pointer;
-    user-select: none;
-    list-style: none;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-  details.hint summary::-webkit-details-marker { display: none; }
-  details.hint summary::before { content: "▸"; font-size: 11px; transition: transform .15s; }
-  details.hint[open] summary::before { transform: rotate(90deg); }
-  details.hint .muted { margin: 6px 0 0; }
-  .muted { color: var(--muted); font-size: 12px; line-height: 1.45; }
-
-  details.card-collapse summary {
-    list-style: none;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    user-select: none;
-  }
-  details.card-collapse summary::-webkit-details-marker { display: none; }
-  details.card-collapse summary .chev { font-size: 12px; color: var(--muted); transition: transform .15s; }
-  details.card-collapse[open] summary .chev { transform: rotate(180deg); }
-  details.card-collapse[open] summary { margin-bottom: 12px; }
-
-  /* ── Chat Workspace ── */
-  .chat-card {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-  }
-  .legend-pills {
-    display: flex;
-    gap: 6px;
-    flex-wrap: wrap;
-    font-size: 11.5px;
-    color: var(--muted);
-    margin-bottom: 10px;
-  }
-  .legend-pills span {
-    background: var(--surface);
-    border: 1px solid var(--line);
-    padding: 2px 8px;
-    border-radius: 999px;
-  }
-  #chat {
-    flex: 1;
-    min-height: 460px;
-    max-height: 620px;
-    overflow: auto;
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: 12px;
-    padding: 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-  #chat .empty {
-    color: var(--muted);
-    text-align: center;
-    margin: auto;
-    font-size: 13px;
-    max-width: 260px;
-  }
-  .msg {
-    max-width: 82%;
-    padding: 9px 13px;
-    border-radius: 14px;
-    white-space: pre-wrap;
-    word-wrap: break-word;
-    line-height: 1.45;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
-  }
-  .msg .meta { display: block; font-size: 10.5px; opacity: .78; margin-bottom: 3px; font-weight: 700; }
-  .msg.rider { align-self: flex-end; background: linear-gradient(135deg, #2563eb, #1d4ed8); color: #fff; border-bottom-right-radius: 4px; }
-  .msg.bot { align-self: flex-start; background: #fff; border: 1px solid var(--line); border-bottom-left-radius: 4px; }
-  .msg.navmsg { align-self: flex-start; background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; border-left: 4px solid #10b981; border-bottom-left-radius: 4px; font-size: 13px; }
-  .msg.errmsg { align-self: center; background: var(--red-soft); color: #991b1b; border: 1px solid #fecaca; font-size: 12px; }
-
-  /* ── Navigation HUD & Map ── */
-  .navbox {
-    background: linear-gradient(135deg, #064e3b 0%, #0f172a 100%);
-    color: #fff;
-    border-radius: 12px;
-    padding: 13px 14px;
-    min-height: 68px;
-    border: 1px solid rgba(16, 185, 129, .28);
-  }
-  .navbox .next { font-weight: 800; font-size: 16px; letter-spacing: -.01em; }
-  .navbox .sub { color: #a7f3d0; font-size: 12px; margin-top: 4px; line-height: 1.4; }
-  canvas {
-    width: 100%;
-    height: auto;
-    aspect-ratio: 900 / 440;
-    display: block;
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    margin-top: 10px;
-  }
-  .map-legend {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-    margin-top: 8px;
-    font-size: 11.5px;
-    color: var(--muted);
-  }
-  .map-legend span { display: inline-flex; align-items: center; gap: 5px; }
-  .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
-
-  /* ── Drive Simulator & Phone Stand-in ── */
-  .btn-group {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 7px;
-    margin-top: 8px;
-  }
-  .btn-group .span2 { grid-column: 1 / -1; }
-  .check-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 10px;
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: 9px;
-    margin: 6px 0 8px;
-  }
-  .check-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--blue); cursor: pointer; }
-  .check-row label { color: var(--ink); font-size: 12.5px; font-weight: 600; cursor: pointer; }
-  .coord-row { display: grid; grid-template-columns: auto 1fr 1fr auto; gap: 6px; align-items: center; }
-  .coord-row input { width: 100%; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
-
-  /* ── Terminal Log ── */
-  #log {
-    height: 185px;
-    overflow: auto;
-    background: #0b1120;
-    color: #cbd5e1;
-    border-radius: 10px;
-    padding: 10px 12px;
-    font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
-    border: 1px solid #1e293b;
-  }
-  #log div { padding: 1px 0; border-bottom: 1px solid rgba(255, 255, 255, .03); }
-  #log .nav { color: #86efac; }
-  #log .ai { color: #93c5fd; }
-  #log .err { color: #fca5a5; }
-  #log .sys { color: #94a3b8; }
+  body { margin:0; font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:#0f172a; color:#fff; padding:14px 16px; }
+  header h1 { margin:0; font-size:18px; } header p { margin:2px 0 0; color:#cbd5e1; font-size:12px; }
+  main { max-width:980px; margin:0 auto; padding:14px; display:grid; gap:14px; grid-template-columns:1fr 1fr; }
+  @media (max-width:820px) { main { grid-template-columns:1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; }
+  .card h2 { margin:0 0 10px; font-size:15px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:6px 0; }
+  label { font-size:12px; color:var(--muted); }
+  input, select { border:1px solid #d1d5db; border-radius:8px; padding:7px 9px; font:inherit; min-width:0; }
+  input.grow { flex:1; }
+  button { border:0; border-radius:10px; padding:9px 13px; font:inherit; font-weight:700; background:var(--blue); color:#fff; cursor:pointer; }
+  button.ghost { background:#eef2ff; color:var(--blue); } button.red { background:var(--red); } button.green { background:var(--green); }
+  button:disabled { opacity:.45; cursor:default; }
+  #talk { width:150px; height:150px; border-radius:50%; font-size:16px; display:block; margin:8px auto; box-shadow:0 6px 18px rgba(37,99,235,.35); }
+  #talk.listening { background:var(--red); animation:pulse 1s infinite; } #talk.thinking { background:#475569; } #talk.speaking { background:var(--green); }
+  @keyframes pulse { 50% { transform:scale(1.04); } }
+  .state { text-align:center; font-weight:800; } .muted { color:var(--muted); font-size:12px; }
+  .pill { display:inline-block; padding:2px 8px; border-radius:20px; font-size:11px; font-weight:700; background:#e5e7eb; }
+  .pill.ok { background:#dcfce7; color:#166534; } .pill.bad { background:#fee2e2; color:#991b1b; } .pill.wait { background:#fef3c7; color:#92400e; }
+  #log { height:260px; overflow:auto; background:#0b1020; color:#d1d5db; border-radius:10px; padding:8px; font:12px/1.4 ui-monospace,Consolas,monospace; }
+  #log .nav { color:#86efac; } #log .ai { color:#93c5fd; } #log .err { color:#fca5a5; } #log .sys { color:#9ca3af; }
+  .navbox { background:#166534; color:#fff; border-radius:12px; padding:12px; min-height:64px; }
+  .navbox .next { font-weight:800; font-size:15px; } .navbox .sub { color:#bbf7d0; font-size:12px; margin-top:3px; }
+  canvas { width:100%; height:220px; background:#f8fafc; border:1px solid var(--line); border-radius:10px; }
+  .full { grid-column:1/-1; }
+  /* chat: what the rider said and what the assistant answered */
+  #chat { height:320px; overflow:auto; background:#f8fafc; border:1px solid var(--line); border-radius:10px; padding:10px; display:flex; flex-direction:column; gap:8px; }
+  #chat .empty { color:var(--muted); text-align:center; margin:auto; font-size:13px; }
+  .msg { max-width:78%; padding:8px 11px; border-radius:14px; white-space:pre-wrap; word-wrap:break-word; }
+  .msg .meta { display:block; font-size:10.5px; opacity:.75; margin-bottom:2px; font-weight:700; }
+  .msg.rider { align-self:flex-end; background:var(--blue); color:#fff; border-bottom-right-radius:4px; }
+  .msg.bot { align-self:flex-start; background:#fff; border:1px solid var(--line); border-bottom-left-radius:4px; }
+  .msg.navmsg { align-self:flex-start; background:#dcfce7; color:#14532d; border-bottom-left-radius:4px; font-size:13px; }
+  .msg.errmsg { align-self:center; background:#fee2e2; color:#991b1b; font-size:12px; }
+  .meter { height:8px; background:#e5e7eb; border-radius:4px; overflow:hidden; } .meter div { height:100%; width:0; background:var(--green); }
 </style>
 </head>
 <body>
 <header>
-  <div class="header-inner">
-    <div class="brand">
-      <div class="brand-icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24"><path d="M12 3a8 8 0 0 0-8 8v3a3 3 0 0 0 3 3h1v-5H6v-1a6 6 0 0 1 12 0v1h-2v5h1a3 3 0 0 0 3-3v-3a8 8 0 0 0-8-8Z"/><path d="M9 17v1a3 3 0 0 0 6 0v-1"/></svg>
-      </div>
-      <div>
-        <h1>MotoSafe Helmet Simulator</h1>
-        <p>Hardware-accurate PTT voice, speech poll &amp; navigation bench</p>
-      </div>
-    </div>
-    <div class="hdr-controls">
-      <div class="status-strip">
-        <span class="status-item">Helmet <span id="pw" class="pill">off</span></span>
-        <span class="status-item">Feed <span id="poll" class="pill">off</span></span>
-        <span class="status-item">Server <span id="health" class="pill">?</span></span>
-      </div>
-      <button id="power">Turn helmet ON</button>
-    </div>
-  </div>
+  <h1>MotoSafe Helmet Simulator</h1>
+  <p>Acts exactly like the helmet: talk button → server → spoken answer, and it fetches navigation directions from the server. Use it while the real helmet is away.</p>
 </header>
-
 <main>
-  <!-- Left Column: Helmet Controls & Connection -->
-  <div class="col col-left">
-    <section class="card">
-      <div class="card-head">
-        <h2>Helmet Console</h2>
-      </div>
-      <div class="ptt-stage">
-        <div class="ptt-ring">
-          <button id="talk" disabled>Talk</button>
-        </div>
-        <div id="hstate" class="state">Turn the helmet on first</div>
-      </div>
+  <section class="card">
+    <h2>Connection</h2>
+    <div class="row"><label style="width:90px">Server</label><input id="server" class="grow"></div>
+    <div class="row"><label style="width:90px">Access code</label><input id="code" class="grow" type="password"></div>
+    <div class="row"><label style="width:90px">Device ID</label><input id="device" class="grow"></div>
+    <div class="row"><button id="save" class="ghost">Save</button><button id="power">Turn helmet ON</button></div>
+    <div class="row">Helmet: <span id="pw" class="pill">off</span> Direction feed: <span id="poll" class="pill">off</span> Server: <span id="health" class="pill">?</span></div>
+    <p class="muted">"Turn helmet ON" starts the direction feed (what the new firmware task does): it asks the server every 3 s for anything to say.</p>
+  </section>
 
-      <div class="audio-bars">
-        <label for="mic">Mic</label>
-        <div class="meter"><div id="mic"></div></div>
-        <label for="vol">Volume</label>
-        <input id="vol" type="range" min="0" max="100" value="80">
-      </div>
+  <section class="card">
+    <h2>Helmet</h2>
+    <button id="talk" disabled>Talk</button>
+    <div id="hstate" class="state">Turn the helmet on first</div>
+    <div class="row" style="margin-top:8px"><label>Mic</label><div class="meter" style="flex:1"><div id="mic"></div></div></div>
+    <div class="row"><input id="typed" class="grow" placeholder='Or type what the rider says, e.g. "go to LUMS"'><button id="send" class="ghost">Say it</button></div>
+    <div class="row"><label>Volume</label><input id="vol" type="range" min="0" max="100" value="80" style="flex:1"></div>
+    <p class="muted">Press Talk, speak, then wait (it stops after a pause) or press again. Press during an answer to stop it.</p>
+  </section>
 
-      <div class="composer">
-        <input id="typed" class="grow" placeholder='Type rider speech, e.g. "go to LUMS"'>
-        <button id="send" class="ghost">Say it</button>
-      </div>
+  <section class="card">
+    <h2>Navigation (from the server)</h2>
+    <div class="navbox"><div id="navnext" class="next">Not navigating</div><div id="navsub" class="sub">Say "go to LUMS" or "LUMS le chalo".</div></div>
+    <canvas id="map" width="900" height="440" style="margin-top:10px"></canvas>
+    <p class="muted">Blue = route, green dot = simulated rider, orange dot = last GPS the server received.</p>
+  </section>
 
-      <details class="hint">
-        <summary>How Talk &amp; Direction Feed work</summary>
-        <p class="muted"><strong>Talk:</strong> Press Talk, speak, then pause (auto-stops) or press again. Press during playback to interrupt.</p>
-        <p class="muted"><strong>Direction Feed:</strong> Turning the helmet ON polls the server every 3 s for queued navigation speech.</p>
-      </details>
-    </section>
+  <section class="card">
+    <h2>Drive simulator (replaces the phone GPS)</h2>
+    <div class="row"><label>Speed</label>
+      <select id="speed"><option value="20">20 km/h</option><option value="30">30 km/h</option><option value="40" selected>40 km/h</option><option value="60">60 km/h</option><option value="150">150 km/h (fast test)</option></select>
+      <button id="drive" class="green" disabled>Start drive</button><button id="off" class="ghost" disabled>Go off the route</button><button id="stopnav" class="red" disabled>Stop navigation</button>
+    </div>
+    <p class="muted">While the simulator drives, the server ignores the phone's real GPS (for 10 s after each simulated fix).</p>
+    <h2 style="margin-top:14px">Phone stand-in</h2>
+    <div class="row"><input type="checkbox" id="phone"><label for="phone" style="color:var(--ink)">Act as the phone app (only if the MotoSafe app is NOT running)</label></div>
+    <div class="row"><label>Start at</label><input id="slat" size="9"><input id="slon" size="9"><button id="here" class="ghost">Use my location</button></div>
+    <p class="muted">When ticked, this page sends a start location to the server and starts the navigation when the rider asks (that is the app's job).</p>
+  </section>
 
-    <section class="card">
-      <details class="card-collapse" open>
-        <summary>
-          <h2>Connection</h2>
-          <span class="chev">▾</span>
-        </summary>
-        <div class="field-grid">
-          <label for="server">Server</label>
-          <input id="server" class="mono">
-          <label for="code">Access code</label>
-          <input id="code" class="mono" type="password" placeholder="x-access-code">
-          <label for="device">Device ID</label>
-          <input id="device" class="mono">
-        </div>
-        <div class="row" style="margin-top:10px; justify-content:flex-end;">
-          <button id="save" class="ghost" style="width:100%;">Save &amp; Check Server</button>
-        </div>
-      </details>
-    </section>
-  </div>
-
-  <!-- Center Column: Conversation -->
-  <div class="col col-center">
-    <section class="card chat-card">
-      <div class="card-head">
-        <h2>Conversation</h2>
-        <button id="clearchat" class="subtle sm">Clear</button>
-      </div>
-      <div class="legend-pills">
-        <span>🎙 Spoken → 🔊 Voice</span>
-        <span>⌨ Typed → 💬 Text</span>
-        <span>🧭 Nav Directions</span>
-      </div>
-      <div id="chat"><div class="empty">Turn the helmet ON and press Talk, or type a question to test the assistant.</div></div>
-    </section>
-  </div>
-
-  <!-- Right Column: Navigation HUD & Drive Simulator -->
-  <div class="col col-right">
-    <section class="card">
-      <div class="card-head">
-        <h2>Navigation</h2>
-      </div>
-      <div class="navbox">
-        <div id="navnext" class="next">Not navigating</div>
-        <div id="navsub" class="sub">Say "go to LUMS" or "LUMS le chalo".</div>
-      </div>
-      <canvas id="map" width="900" height="440"></canvas>
-      <div class="map-legend">
-        <span><i class="dot" style="background:#2563eb"></i>Route</span>
-        <span><i class="dot" style="background:#16a34a"></i>Sim rider</span>
-        <span><i class="dot" style="background:#f59e0b"></i>Server GPS</span>
-        <span><i class="dot" style="background:#dc2626"></i>Destination</span>
-      </div>
-    </section>
-
-    <section class="card">
-      <div class="card-head">
-        <h2>Drive Simulator</h2>
-      </div>
-      <div class="row" style="margin-top:0;">
-        <label for="speed">Speed</label>
-        <select id="speed" style="flex:1;">
-          <option value="20">20 km/h</option>
-          <option value="30">30 km/h</option>
-          <option value="40" selected>40 km/h</option>
-          <option value="60">60 km/h</option>
-          <option value="150">150 km/h (fast test)</option>
-        </select>
-      </div>
-      <div class="btn-group">
-        <button id="drive" class="green span2" disabled>Start drive</button>
-        <button id="off" class="ghost" disabled>Go off the route</button>
-        <button id="stopnav" class="red" disabled>Stop navigation</button>
-      </div>
-
-      <div class="section-sub">Phone Stand-in</div>
-      <div class="check-row">
-        <input type="checkbox" id="phone">
-        <label for="phone">Act as MotoSafe phone app (when app is closed)</label>
-      </div>
-      <div class="coord-row">
-        <label for="slat">Origin</label>
-        <input id="slat" title="Latitude" placeholder="Lat">
-        <input id="slon" title="Longitude" placeholder="Lon">
-        <button id="here" class="subtle sm" title="Use browser geolocation">My GPS</button>
-      </div>
-
-      <details class="hint">
-        <summary>Simulator &amp; phone stand-in notes</summary>
-        <p class="muted">While driving, the server ignores real phone GPS for 10 s after each simulated fix.</p>
-        <p class="muted">When Phone Stand-in is checked, this tab posts start coordinates and triggers <code>/api/nav/start</code> on navigation requests.</p>
-      </details>
-    </section>
-  </div>
-
-  <!-- Bottom Full Width: Activity Log -->
   <section class="card full">
-    <details class="card-collapse" open>
-      <summary>
-        <h2>Activity Log</h2>
-        <span class="chev">▾</span>
-      </summary>
-      <div id="log"></div>
-    </details>
+    <div class="row" style="justify-content:space-between;margin:0 0 10px"><h2 style="margin:0">Chat</h2><button id="clearchat" class="ghost">Clear</button></div>
+    <div id="chat"><div class="empty">Press Talk or type a question. Your words and the assistant's answers appear here.</div></div>
+    <p class="muted">🎙 spoken → 🔊 spoken answer · ⌨ typed → 💬 text answer · 🧭 navigation directions from the server</p>
+  </section>
+
+  <section class="card full">
+    <h2>Log</h2>
+    <div id="log"></div>
   </section>
 </main>
 
