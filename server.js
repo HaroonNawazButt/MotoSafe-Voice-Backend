@@ -145,6 +145,22 @@ function cleanContext(c) {
     out.nav = { destination: str(c.nav.destination, 80), next: str(c.nav.next, 160),
       remainingKm: num(c.nav.remainingKm, 0, 5000), etaMin: num(c.nav.etaMin, 0, 10000), arrival: str(c.nav.arrival, 20) };
   }
+  // the ride being recorded right now (the app's ride recorder: rides/rideTracker.js)
+  if (c.ride && typeof c.ride === "object") {
+    const str = (v, n) => (typeof v === "string" ? v.replace(/[\r\n]+/g, " ").slice(0, n) : "");
+    const started = num(c.ride.startedAt, Date.now() - 24 * 3600 * 1000, Date.now() + 60000);
+    out.ride = c.ride.active === true && started !== null ? {
+      active: true, startedAt: started,
+      distanceM: num(c.ride.distanceM, 0, 2000000) ?? 0,
+      speedKmh: num(c.ride.speedKmh, 0, 400),
+      nods: num(c.ride.nods, 0, 10000) ?? 0,
+      drowsyAlerts: num(c.ride.drowsyAlerts, 0, 10000) ?? 0,
+      harshTurns: num(c.ride.harshTurns, 0, 10000) ?? 0,
+      accident: c.ride.accident === true,
+      destination: str(c.ride.destination, 80),
+      source: ["button", "nav", "voice"].includes(c.ride.source) ? c.ride.source : "",
+    } : { active: false };
+  }
   if (c.loc && typeof c.loc === "object") {
     const lat = num(c.loc.lat, -90, 90), lon = num(c.loc.lon, -180, 180);
     if (lat !== null && lon !== null) out.loc = { lat: Math.round(lat * 1000) / 1000, lon: Math.round(lon * 1000) / 1000 };
@@ -231,9 +247,28 @@ async function liveLines(ctx, message, fb = null) {
       (n.remainingKm !== null ? `, ${n.remainingKm} km left` : "") + (n.etaMin !== null ? `, about ${Math.round(n.etaMin)} minutes left` : "") +
       (n.arrival ? `, arriving around ${n.arrival}` : "") + "." + (n.next ? ` Next direction: ${n.next}` : ""));
   } else lines.push("Navigation: not navigating right now. The rider can say 'navigate to' and a place, or 'X le chalo'.");
+  const rl = rideLine(ctx.ride);
+  if (rl) lines.push(rl);
   if (WEATHER_WORDS.test(message)) lines.push(...(await weatherLines(message, ctx.loc)));
   if (WHERE_WORDS.test(message)) lines.push(await locationLine(ctx.loc));
   return lines;
+}
+
+// "how far have I ridden?" / "how long have I been riding?" → the ride the app is recording now
+function rideLine(r) {
+  if (!r) return "";
+  if (!r.active) return "Current ride: no ride is being recorded right now. The rider can say 'start ride' (or press Start on the dashboard).";
+  const mins = Math.max(0, Math.round((Date.now() - r.startedAt) / 60000));
+  const dur = mins < 60 ? `${mins} minute${mins === 1 ? "" : "s"}` : `${Math.floor(mins / 60)} hour${mins >= 120 ? "s" : ""} ${mins % 60} minutes`;
+  let at = "";
+  try { at = new Intl.DateTimeFormat("en-US", { timeZone: process.env.TZ_DEFAULT || "Asia/Karachi", hour: "numeric", minute: "2-digit" }).format(new Date(r.startedAt)); } catch (_) {}
+  const km = r.distanceM >= 1000 ? `${(r.distanceM / 1000).toFixed(1)} kilometres` : `${Math.round(r.distanceM)} metres`;
+  const hours = (Date.now() - r.startedAt) / 3600000;
+  const avg = hours > 0.01 ? Math.round(r.distanceM / 1000 / hours) : null;
+  return `Current ride (recorded by the app right now): riding for ${dur}${at ? ` (started at ${at})` : ""}, ${km} covered` +
+    (avg !== null ? `, average speed ${avg} km/h` : "") + (r.speedKmh !== null ? `, current speed ${Math.round(r.speedKmh)} km/h` : "") +
+    `, ${r.nods} head nods, ${r.drowsyAlerts} drowsiness alerts, ${r.harshTurns} harsh turns, ${r.accident ? "an ACCIDENT was detected on this ride" : "no accident"}` +
+    (r.destination ? `, navigating to ${r.destination}` : ", no navigation") + ". It is saved to the ride history when the ride stops.";
 }
 
 // "where am I" → place name from the phone's GPS (OpenStreetMap Nominatim, free, no key)
@@ -435,7 +470,11 @@ function parseCtx(v) {
 // add the navigation running on this server to the app's own questions ("how far is it?")
 function withNav(deviceId, ctx) {
   const nv = deviceId ? helmetMod.navInfoFor(String(deviceId)) : null;
-  return nv ? { ...(ctx && typeof ctx === "object" ? ctx : {}), nav: nv } : ctx;
+  let out = nv ? { ...(ctx && typeof ctx === "object" ? ctx : {}), nav: nv } : ctx;
+  // the current ride comes from the context the app's helmet link posts every 10-30 s
+  const saved = deviceId ? helmetMod.deviceContext(String(deviceId)) : null;
+  if (saved && saved.ride && !(out && out.ride)) out = { ...(out && typeof out === "object" ? out : {}), ride: saved.ride };
+  return out;
 }
 
 // ── helmet + app bridge (helmet.js) ─────────────────────────────────

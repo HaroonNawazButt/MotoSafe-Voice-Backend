@@ -55,7 +55,9 @@ function navEnd(id, reason, opts) { try { return require("./nav").endSession(id,
 function rememberContext(deviceId, ctx) {
   if (!deviceId || !ctx || typeof ctx !== "object") return;
   const d = dev(deviceId);
-  d.ctx = ctx; d.ctxAt = Date.now(); d.appAt = Date.now();
+  // the Voice screen's context has no ride; keep the one the helmet link sent (it posts every 10-30 s)
+  const keepRide = !ctx.ride && d.ctx && d.ctx.ride && Date.now() - d.ctxAt < CONTEXT_FRESH_MS ? { ride: d.ctx.ride } : {};
+  d.ctx = { ...keepRide, ...ctx }; d.ctxAt = Date.now(); d.appAt = Date.now();
 }
 
 // ── languages: English, Urdu script, Hindi (Devanagari) script, Roman Urdu ──
