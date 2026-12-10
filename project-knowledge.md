@@ -3,7 +3,7 @@
   What the voice assistant knows about the MotoSafe project.
   HOW TO EDIT: each "## " heading starts a section. The "Keywords:" line under it lists words that make the
   assistant read that section (any word or phrase, comma-separated). The Overview section is used for every
-  project question. Keep sentences plain: the assistant speaks its answers. Push to Render after editing.
+  project question. Keep sentences plain: the assistant speaks its answers. Push to Render after editing .
 -->
 
 ## Overview
